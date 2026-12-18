@@ -1,0 +1,165 @@
+{
+  "aes_cbc_padding_resilience": {
+    "arc": true,
+    "out": "tests/conformance/aes_cbc_padding_resilience.out",
+    "src": "tests/conformance/aes_cbc_padding_resilience.zan"
+  },
+  "aes_gcm": {
+    "arc": true,
+    "out": "tests/conformance/aes_gcm.out",
+    "src": "tests/conformance/aes_gcm.zan"
+  },
+  "byte_buffer": {
+    "arc": true,
+    "out": "tests/conformance/byte_buffer.out",
+    "src": "tests/conformance/byte_buffer.zan"
+  },
+  "crc32_hw": {
+    "arc": true,
+    "out": "tests/conformance/crc32_hw.out",
+    "src": "tests/conformance/crc32_hw.zan"
+  },
+  "crypto_digests": {
+    "arc": true,
+    "out": "tests/conformance/crypto_digests.out",
+    "src": "tests/conformance/crypto_digests.zan"
+  },
+  "crypto_identity_hardening": {
+    "arc": true,
+    "out": "tests/conformance/crypto_identity_hardening.out",
+    "src": "tests/conformance/crypto_identity_hardening.zan"
+  },
+  "crypto_primitives_roundtrip": {
+    "arc": true,
+    "out": "tests/conformance/crypto_primitives_roundtrip.out",
+    "src": "tests/conformance/crypto_primitives_roundtrip.zan"
+  },
+  "crypto_pure_ciphers": {
+    "arc": true,
+    "out": "tests/conformance/crypto_pure_ciphers.out",
+    "src": "tests/conformance/crypto_pure_ciphers.zan"
+  },
+  "crypto_sm4_kat": {
+    "arc": true,
+    "out": "tests/conformance/crypto_sm4_kat.out",
+    "src": "tests/conformance/crypto_sm4_kat.zan"
+  },
+  "crypto_sm4_scalar_kat": {
+    "arc": true,
+    "env": {
+      "ZAN_NO_HWACCEL": "1"
+    },
+    "out": "tests/conformance/crypto_sm4_kat.out",
+    "src": "tests/conformance/crypto_sm4_kat.zan"
+  },
+  "crypto_x25519": {
+    "arc": true,
+    "out": "tests/conformance/crypto_x25519.out",
+    "src": "tests/conformance/crypto_x25519.zan"
+  },
+  "hardware_intrinsics": {
+    "arc": true,
+    "out": "tests/conformance/hardware_intrinsics.out",
+    "src": "tests/conformance/hardware_intrinsics.zan"
+  },
+  "jwt_hs256": {
+    "arc": true,
+    "out": "tests/conformance/jwt_hs256.out",
+    "src": "tests/conformance/jwt_hs256.zan"
+  },
+  "jwt_rs256": {
+    "arc": true,
+    "out": "tests/conformance/jwt_rs256.out",
+    "src": "tests/conformance/jwt_rs256.zan"
+  },
+  "native_crypto_smoke": {
+    "arc": true,
+    "out": "tests/conformance/native_crypto_smoke.out",
+    "src": "tests/conformance/native_crypto_smoke.zan"
+  },
+  "native_memory_sha256": {
+    "arc": true,
+    "out": "tests/conformance/native_memory_sha256.out",
+    "src": "tests/conformance/native_memory_sha256.zan"
+  },
+  "opt_wave18_crypto": {
+    "arc": true,
+    "out": "tests/conformance/opt_wave18_crypto.out",
+    "src": "tests/conformance/opt_wave18_crypto.zan"
+  },
+  "otp_vectors": {
+    "arc": true,
+    "out": "tests/conformance/otp_vectors.out",
+    "src": "tests/conformance/otp_vectors.zan"
+  },
+  "pbkdf2": {
+    "arc": true,
+    "out": "tests/conformance/pbkdf2.out",
+    "src": "tests/conformance/pbkdf2.zan"
+  },
+  "rsa_oaep_cbc": {
+    "arc": true,
+    "out": "tests/conformance/rsa_oaep_cbc.out",
+    "src": "tests/conformance/rsa_oaep_cbc.zan"
+  },
+  "security_anti_reverse_suite": {
+    "arc": true,
+    "out": "tests/conformance/security_anti_reverse_suite.out",
+    "src": "tests/conformance/security_anti_reverse_suite.zan"
+  },
+  "security_audit_hardening": {
+    "arc": true,
+    "out": "tests/conformance/security_audit_hardening.out",
+    "src": "tests/conformance/security_audit_hardening.zan"
+  },
+  "security_cryptography_suite": {
+    "arc": true,
+    "out": "tests/conformance/security_cryptography_suite.out",
+    "src": "tests/conformance/security_cryptography_suite.zan"
+  },
+  "security_data_hardening": {
+    "arc": true,
+    "out": "tests/conformance/security_data_hardening.out",
+    "src": "tests/conformance/security_data_hardening.zan"
+  },
+  "security_guard_probe": {
+    "arc": true,
+    "out": "tests/conformance/security_guard_probe.out",
+    "src": "tests/conformance/security_guard_probe.zan"
+  },
+  "security_host_idna": {
+    "arc": true,
+    "out": "tests/conformance/security_host_idna.out",
+    "src": "tests/conformance/security_host_idna.zan"
+  },
+  "security_perf_hardening": {
+    "arc": true,
+    "out": "tests/conformance/security_perf_hardening.out",
+    "src": "tests/conformance/security_perf_hardening.zan"
+  },
+  "security_x509_ec": {
+    "arc": true,
+    "out": "tests/conformance/security_x509_ec.out",
+    "src": "tests/conformance/security_x509_ec.zan"
+  },
+  "security_x509_extensions": {
+    "arc": true,
+    "out": "tests/conformance/security_x509_extensions.out",
+    "src": "tests/conformance/security_x509_extensions.zan"
+  },
+  "security_x509_path": {
+    "arc": true,
+    "out": "tests/conformance/security_x509_path.out",
+    "src": "tests/conformance/security_x509_path.zan"
+  },
+  "security_x509_sigalg": {
+    "arc": true,
+    "out": "tests/conformance/security_x509_sigalg.out",
+    "src": "tests/conformance/security_x509_sigalg.zan"
+  },
+  "x509_certificate": {
+    "arc": true,
+    "out": "tests/conformance/x509_certificate.out",
+    "src": "tests/conformance/x509_certificate.zan"
+  }
+}
