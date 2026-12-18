@@ -114,6 +114,7 @@ public class Hkdf {
         byte[] outb = new byte[outLen];
         int secLen = (secret == null) ? 0 : secret.Length;
         byte[] a = Hmac.Sha256(secret, secLen, seedTotal, seedTotal.Length);  // A(1) = HMAC(secret, seed)
+        if (a == null) { return null; }
         int pos = 0;
 
         while (pos < outLen) {
@@ -123,13 +124,16 @@ public class Hkdf {
             for (int i = 0; i < seedTotal.Length; i = i + 1) { blockInput[a.Length + i] = seedTotal[i]; }
 
             byte[] p = Hmac.Sha256(secret, secLen, blockInput, blockInput.Length);
+            if (p == null) { return null; }
             for (int i = 0; i < p.Length && pos < outLen; i = i + 1) {
                 outb[pos] = p[i];
                 pos = pos + 1;
             }
 
             // A(i+1) = HMAC(secret, A(i))
-            a = Hmac.Sha256(secret, secLen, a, a.Length);
+            byte[] nextA = Hmac.Sha256(secret, secLen, a, a.Length);
+            if (nextA == null) { return null; }
+            a = nextA;
         }
 
         return outb;
