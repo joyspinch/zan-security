@@ -11,24 +11,21 @@ public class Sha1 {
     public static byte[] Hash(string msg, int len) {
         if (len < 0) { len = 0; }
         if (len > 0 && (msg == null || len > msg.Length)) { return null; }
-        nint src = (len > 0 && msg != null) ? (nint)msg : (nint)"";
-        long nlen = (long)len;
-        byte[] hw = NativeMemory.Sha1Bytes(src, nlen);
+        byte[] hw = Buffer.Sha1Hardware(msg, 0, len);
         if (hw != null) {
             return hw;
         }
-        if (len < 0) { len = 0; }
         int[] h = Sha1.NewState();
         int[] w = new int[80];
         byte[] blk = new byte[64];
         int off = 0;
         while (off + 64 <= len) {
-            NativeMemory.Copy((nint)blk, (nint)msg + off, 64);
+            Buffer.CopyString(msg, off, blk, 0, 64);
             Sha1.Block(h, blk, 0, w);
             off = off + 64;
         }
         int carryLen = len - off;
-        if (carryLen > 0) { NativeMemory.Copy((nint)blk, (nint)msg + off, carryLen); }
+        if (carryLen > 0) { Buffer.CopyString(msg, off, blk, 0, carryLen); }
         return Sha1.Finish(h, blk, carryLen, (long)len, w);
     }
 
@@ -37,7 +34,7 @@ public class Sha1 {
         if (data == null) { return null; }
         if (len < 0) { len = 0; }
         if (len > data.Length) { len = data.Length; }
-        byte[] hw = len > 0 ? NativeMemory.Sha1Bytes((nint)data, (long)len) : NativeMemory.Sha1Bytes((nint)"", 0L);
+        byte[] hw = Buffer.Sha1Hardware(data, 0, len);
         if (hw != null) {
             return hw;
         }
@@ -50,7 +47,7 @@ public class Sha1 {
         }
         byte[] carry = new byte[64];
         int carryLen = len - off;
-        if (carryLen > 0) { NativeMemory.Copy((nint)carry, (nint)data + off, carryLen); }
+        if (carryLen > 0) { Buffer.BlockCopy(data, off, carry, 0, carryLen); }
         return Sha1.Finish(h, carry, carryLen, (long)len, w);
     }
 
@@ -79,7 +76,7 @@ public class Sha1 {
                 if (carryLen > 0) {
                     int need = 64 - carryLen;
                     if (need > n) { need = n; }
-                    if (need > 0) { NativeMemory.Copy((nint)carry + carryLen, (nint)buf, need); }
+                    if (need > 0) { Buffer.BlockCopy(buf, 0, carry, carryLen, need); }
                     carryLen = carryLen + need;
                     pos = need;
                     if (carryLen == 64) {
@@ -92,7 +89,7 @@ public class Sha1 {
                     pos = pos + 64;
                 }
                 int tail = n - pos;
-                if (tail > 0) { NativeMemory.Copy((nint)carry + carryLen, (nint)buf + pos, tail); }
+                if (tail > 0) { Buffer.BlockCopy(buf, pos, carry, carryLen, tail); }
                 carryLen = carryLen + tail;
             }
             return Sha1.Finish(h, carry, carryLen, total, w);
@@ -136,7 +133,7 @@ public class Sha1 {
     // tail 保存最后一个不完整块（tailLen < 64）。
     private static byte[] Finish(int[] h, byte[] tail, int tailLen, long totalBytes, int[] w) {
         byte[] last = new byte[128];
-        if (tailLen > 0) { NativeMemory.Copy((nint)last, (nint)tail, tailLen); }
+        if (tailLen > 0) { Buffer.BlockCopy(tail, 0, last, 0, tailLen); }
         last[tailLen] = 128;
         int plen = 64;
         if (tailLen + 1 + 8 > 64) { plen = 128; }

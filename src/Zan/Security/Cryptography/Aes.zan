@@ -238,7 +238,7 @@ public class Aes {
             return null;
         }
         byte[] outb = new byte[16];
-        long res = NativeMemory.AesEcbBlock(key, keyLen * 8, in16, outb);
+        long res = Buffer.AesEcbBlockHardware(key, keyLen, in16, outb);
         if (res == 0) {
             return outb;
         }
@@ -274,7 +274,7 @@ public class Aes {
             int pad = 16 - (len % 16);
             int tot = len + pad;
             byte[] outb = new byte[tot];
-            long res = NativeMemory.AesCbcEncrypt(outb, data, (long)len, key, keyLen * 8, iv);
+            long res = Buffer.AesCbcEncryptHardware(outb, data, len, key, keyLen, iv);
             if (res >= 0) {
                 outLen[0] = (int)res;
                 return outb;
@@ -328,12 +328,12 @@ public class Aes {
 
         {
             byte[] outb = new byte[len];
-            long res = NativeMemory.AesCbcDecrypt(outb, data, (long)len, key, keyLen * 8, iv);
+            long res = Buffer.AesCbcDecryptHardware(outb, data, len, key, keyLen, iv);
             if (res >= 0) {
                 int plainLen = (int)res;
                 outLen[0] = plainLen;
                 byte[] resBytes = new byte[plainLen];
-                if (plainLen > 0) { NativeMemory.Copy((nint)resBytes, (nint)outb, plainLen); }
+                if (plainLen > 0) { Buffer.BlockCopy(outb, 0, resBytes, 0, plainLen); }
                 return resBytes;
             }
             if (res == -2) {
@@ -386,7 +386,7 @@ public class Aes {
         int plainLen = len - padVal;
         outLen[0] = plainLen;
         byte[] res = new byte[plainLen];
-        if (plainLen > 0) { NativeMemory.Copy((nint)res, (nint)outb, plainLen); }
+        if (plainLen > 0) { Buffer.BlockCopy(outb, 0, res, 0, plainLen); }
         return res;
     }
 
@@ -400,12 +400,12 @@ public class Aes {
         if (data == null || data.Length < len) { return null; }
 
         byte[] ctr = new byte[16];
-        NativeMemory.PutString((nint)ctr, 0, iv16, 16);
+        Buffer.CopyString(iv16, 0, ctr, 0, 16);
 
         // 优先走硬件 AES-NI / ARMv8 Crypto，免去软件 T-Table 初始化与密钥扩展开销。
         {
             byte[] hwout = new byte[len];
-            long res = NativeMemory.AesCtrCrypt(hwout, data, (long)len, key, keyLen * 8, ctr);
+            long res = Buffer.AesCtrCryptHardware(hwout, data, len, key, keyLen, ctr);
             if (res >= 0) {
                 return hwout;
             }

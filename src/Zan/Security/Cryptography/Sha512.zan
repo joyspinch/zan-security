@@ -41,8 +41,7 @@ public class Sha512 {
     // 对 msg 的前 len 字节计算 64 字节 SHA-512 摘要。
     public static byte[] Hash(string msg, int len) {
         if (len < 0 || (len > 0 && msg == null)) { return null; }
-        nint src = (len > 0 && msg != null) ? (nint)msg : (nint)"";
-        byte[] hw = NativeMemory.Sha512Bytes(src, (long)len);
+        byte[] hw = Buffer.Sha512Hardware(msg, 0, len);
         if (hw != null) {
             return hw;
         }
@@ -107,7 +106,7 @@ public class Sha512 {
         int tailLen = tailBlocks * 128;
         byte[] tail = new byte[tailLen];
         if (rem > 0) {
-            NativeMemory.Copy((nint)tail, (nint)data + off, rem);
+            Buffer.BlockCopy(data, off, tail, 0, rem);
         }
         tail[rem] = 0x80;
         long bitLen = (long)len * 8L;
@@ -191,7 +190,7 @@ public class Sha512 {
             return Hash("", 0);
         }
         if (len > msg.Length) { len = msg.Length; }
-        byte[] hw = NativeMemory.Sha512Bytes((nint)msg, (long)len);
+        byte[] hw = Buffer.Sha512Hardware(msg, 0, len);
         if (hw != null) {
             return hw;
         }

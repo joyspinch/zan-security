@@ -11,7 +11,7 @@ public class Base64 {
     // 将 len 字节编码为 Base64 文本。
     public static string Encode(string buf, int len) {
         if (buf == null || len <= 0) { return ""; }
-        string hw = NativeMemory.Base64Encode(buf, (long)len);
+        string hw = Buffer.Base64EncodeHardware(buf, 0, len);
         if (hw != null) { return hw; }
 
         string a = ALPHA();
@@ -88,7 +88,7 @@ public class Base64 {
         int slen = s.Length;
         if (slen == 0) { outLen[0] = 0; return new byte[0]; }
         byte[] outb = new byte[slen];
-        long written = NativeMemory.Base64Decode(outb, s, (long)slen);
+        long written = Buffer.Base64DecodeHardware(outb, 0, s, 0, slen);
         if (written >= 0) {
             outLen[0] = (int)written;
             return outb;
@@ -133,12 +133,12 @@ public class Base64 {
         if (s == null || s.Length == 0 || !ValidateStandard(s)) { return new byte[0]; }
         int slen = s.Length;
         byte[] outb = new byte[slen];
-        long written = NativeMemory.Base64Decode(outb, s, (long)slen);
+        long written = Buffer.Base64DecodeHardware(outb, 0, s, 0, slen);
         if (written >= 0) {
             int n = (int)written;
             if (outb.Length == n) { return outb; }
             byte[] res = new byte[n];
-            if (n > 0) { NativeMemory.Copy((nint)res, (nint)outb, n); }
+            if (n > 0) { Buffer.BlockCopy(outb, 0, res, 0, n); }
             return res;
         }
         List<int> outLen = new List<int>();
@@ -148,7 +148,7 @@ public class Base64 {
         int n2 = outLen[0];
         if (b.Length == n2) { return b; }
         byte[] res2 = new byte[n2];
-        if (n2 > 0) { NativeMemory.Copy((nint)res2, (nint)b, n2); }
+        if (n2 > 0) { Buffer.BlockCopy(b, 0, res2, 0, n2); }
         return res2;
     }
 }

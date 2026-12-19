@@ -100,7 +100,7 @@ public class Md5 {
         int rem = len - blocks * 64;
         byte[] tail = new byte[128];
         if (rem > 0 && msg != null) {
-            NativeMemory.Copy((nint)tail, (nint)msg + (nint)(blocks * 64), rem);
+            Buffer.CopyString(msg, blocks * 64, tail, 0, rem);
         }
         tail[rem] = 128;
         int tailPadBlocks = 1;
