@@ -198,7 +198,7 @@ public class Keccak256 {
         byte[] tail = new byte[136];
         int rem = len - offset;
         if (rem > 0) {
-            NativeMemory.Copy((nint)tail, (nint)data + (nint)offset, rem);
+            Buffer.BlockCopy(data, offset, tail, 0, rem);
         }
         tail[rem] = (byte)(tail[rem] ^ 1);
         tail[135] = (byte)(tail[135] ^ 128);

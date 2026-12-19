@@ -1,5 +1,4 @@
 using System;
-using System.Interop;
 
 namespace Zan.Security.Cryptography;
 
@@ -64,7 +63,7 @@ public class Secp256k1 {
         if (raw == null) { return null; }
         byte[] outb = new byte[65];
         outb[0] = 4;
-        NativeMemory.Copy((nint)outb + 1, (nint)raw, 64);
+        Buffer.BlockCopy(raw, 0, outb, 1, 64);
         return outb;
     }
 
@@ -87,10 +86,10 @@ public class Secp256k1 {
         int total = l1 + l2 + l3 + l4;
         byte[] msg = new byte[total];
         int pos = 0;
-        if (l1 > 0) { NativeMemory.Copy((nint)msg + pos, (nint)p1, l1); pos = pos + l1; }
-        if (l2 > 0) { NativeMemory.Copy((nint)msg + pos, (nint)p2, l2); pos = pos + l2; }
-        if (l3 > 0) { NativeMemory.Copy((nint)msg + pos, (nint)p3, l3); pos = pos + l3; }
-        if (l4 > 0) { NativeMemory.Copy((nint)msg + pos, (nint)p4, l4); }
+        if (l1 > 0) { Buffer.BlockCopy(p1, 0, msg, pos, l1); pos = pos + l1; }
+        if (l2 > 0) { Buffer.BlockCopy(p2, 0, msg, pos, l2); pos = pos + l2; }
+        if (l3 > 0) { Buffer.BlockCopy(p3, 0, msg, pos, l3); pos = pos + l3; }
+        if (l4 > 0) { Buffer.BlockCopy(p4, 0, msg, pos, l4); }
         return Hmac.Compute(Hmac.SHA256, key.ToStr(0, key.Length), key.Length, msg.ToStr(0, total), total);
     }
 
@@ -120,11 +119,11 @@ public class Secp256k1 {
 
         k = hmac256(k, v, zero, privKey32, em);
         byte[] t = hmac256(k, v, null, null, null);
-        NativeMemory.Copy((nint)v, (nint)t, 32);
+        Buffer.BlockCopy(t, 0, v, 0, 32);
 
         k = hmac256(k, v, oneb, privKey32, em);
         t = hmac256(k, v, null, null, null);
-        NativeMemory.Copy((nint)v, (nint)t, 32);
+        Buffer.BlockCopy(t, 0, v, 0, 32);
 
         long[] kl = new long[8];
         long[] rx = new long[8];
@@ -132,7 +131,7 @@ public class Secp256k1 {
 
         while (true) {
             t = hmac256(k, v, null, null, null);
-            NativeMemory.Copy((nint)v, (nint)t, 32);
+            Buffer.BlockCopy(t, 0, v, 0, 32);
             EcField256.FromBytesBE(v, 0, kl);
 
             if (!EcField256.IsZero(kl) && EcField256.Cmp(kl, cd.N) < 0) {
@@ -163,7 +162,7 @@ public class Secp256k1 {
 
             k = hmac256(k, v, zero, null, null);
             t = hmac256(k, v, null, null, null);
-            NativeMemory.Copy((nint)v, (nint)t, 32);
+            Buffer.BlockCopy(t, 0, v, 0, 32);
         }
     }
 
