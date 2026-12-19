@@ -65,18 +65,17 @@ public class AesGcm {
         byte[] hBlk = new byte[16];
         store64(hBlk, 0, H[0]);
         store64(hBlk, 8, H[1]);
-        string hStr = hBlk;
         byte[] yb = new byte[16];
-        string yStr = yb;
 
         if (aadLen > 0) {
-            if (NativeMemory.GhashUpdate(hStr, aad, (long)aadLen, yStr) != 0) { return null; }
+            if (Buffer.GhashUpdateHardware(hBlk, aad, aadLen, yb) != 0) { return null; }
         }
         if (dataLen > 0) {
-            if (NativeMemory.GhashUpdate(hStr, data, (long)dataLen, yStr) != 0) { return null; }
+            if (Buffer.GhashUpdateHardware(hBlk, data, dataLen, yb) != 0) { return null; }
         }
         string xStr = lengthBlock(aadLen, dataLen);
-        if (NativeMemory.GhashUpdate(hStr, xStr, 16, yStr) != 0) { return null; }
+        if (Buffer.GhashUpdateHardware(hBlk, xStr, 16, yb) != 0) { return null; }
+        string yStr = yb;
         List<long> r = new List<long>(); r.Add(load64(yStr, 0)); r.Add(load64(yStr, 8));
         return r;
     }
@@ -125,8 +124,7 @@ public class AesGcm {
         if (dataLen > 0) {
             byte[] cnt = new byte[16];
             for (int i = 0; i < 16; i = i + 1) { cnt[i] = (byte)(ctr[i] & 255); }
-            string cntStr = cnt;
-            long got = NativeMemory.AesCtrCrypt(outb, data, (long)dataLen, key, keyLen * 8, cntStr);
+            long got = Buffer.AesCtrCryptHardware(outb, data, dataLen, key, keyLen, cnt);
             if (got >= 0) { return; }
         }
 
@@ -201,8 +199,12 @@ public class AesGcm {
         if (invalidParams(keyLen, key, iv, aadLen, aad, ptLen, pt, tagOut)) { return null; }
 
         byte[] ct = new byte[ptLen];
-        long hwRes = NativeMemory.AesGcmEncrypt(key, keyLen * 8, iv, aad, (long)aadLen, pt, (long)ptLen, ct, tagOut);
+        byte[] hwTag = new byte[16];
+        long hwRes = Buffer.AesGcmEncryptHardware(key, keyLen, iv, aad, aadLen, pt, ptLen, ct, hwTag);
         if (hwRes >= 0) {
+            for (int i = 0; i < 16; i = i + 1) {
+                tagOut[i] = (char)(hwTag[i] & 255);
+            }
             return ct;
         }
 
@@ -225,7 +227,7 @@ public class AesGcm {
         if (invalidParams(keyLen, key, iv, aadLen, aad, ctLen, ct, tag)) { ok[0] = 0; return null; }
 
         byte[] pt = new byte[ctLen];
-        long hwRes = NativeMemory.AesGcmDecrypt(key, keyLen * 8, iv, aad, (long)aadLen, ct, (long)ctLen, tag, pt);
+        long hwRes = Buffer.AesGcmDecryptHardware(key, keyLen, iv, aad, aadLen, ct, ctLen, tag, pt);
         if (hwRes >= 0) {
             ok[0] = -1;
             return pt;

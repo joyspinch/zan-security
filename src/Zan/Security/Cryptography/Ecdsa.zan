@@ -43,7 +43,7 @@ public class Ecdsa {
     // 从 src 的 off 起取 len 字节切片并按大端读入 BigInt。
     private static BigInt sliceBE(byte[] src, int off, int len) {
         byte[] b = new byte[len];
-        if (len > 0) { NativeMemory.Copy((nint)b, (nint)src + off, len); }
+        if (len > 0) { Buffer.BlockCopy(src, off, b, 0, len); }
         return BigInt.FromBytesBE(b, len);
     }
 
@@ -154,7 +154,7 @@ public class Ecdsa {
         outb[off] = 2;
         outb[off + 1] = (byte)(len + pad);
         if (pad == 1) { outb[off + 2] = 0; }
-        if (len > 0) { NativeMemory.Copy((nint)outb + off + 2 + pad, (nint)be, len); }
+        if (len > 0) { Buffer.BlockCopy(be, 0, outb, off + 2 + pad, len); }
         return 2 + pad + len;
     }
 
@@ -168,7 +168,7 @@ public class Ecdsa {
         byte[] outb = new byte[total];
         outb[0] = 48;
         outb[1] = (byte)bodyLen;
-        if (bodyLen > 0) { NativeMemory.Copy((nint)outb + 2, (nint)tmp, bodyLen); }
+        if (bodyLen > 0) { Buffer.BlockCopy(tmp, 0, outb, 2, bodyLen); }
         outLen[0] = total;
         return outb;
     }
@@ -182,10 +182,10 @@ public class Ecdsa {
         int total = l1 + l2 + l3 + l4;
         byte[] msg = new byte[total];
         int pos = 0;
-        if (l1 > 0) { NativeMemory.Copy((nint)msg + pos, (nint)p1, l1); pos = pos + l1; }
-        if (l2 > 0) { NativeMemory.Copy((nint)msg + pos, (nint)p2, l2); pos = pos + l2; }
-        if (l3 > 0) { NativeMemory.Copy((nint)msg + pos, (nint)p3, l3); pos = pos + l3; }
-        if (l4 > 0) { NativeMemory.Copy((nint)msg + pos, (nint)p4, l4); }
+        if (l1 > 0) { Buffer.BlockCopy(p1, 0, msg, pos, l1); pos = pos + l1; }
+        if (l2 > 0) { Buffer.BlockCopy(p2, 0, msg, pos, l2); pos = pos + l2; }
+        if (l3 > 0) { Buffer.BlockCopy(p3, 0, msg, pos, l3); pos = pos + l3; }
+        if (l4 > 0) { Buffer.BlockCopy(p4, 0, msg, pos, l4); }
         return Hmac.Compute(Hmac.SHA256, key.ToStr(0, key.Length), key.Length, msg.ToStr(0, total), total);
     }
 
@@ -209,10 +209,10 @@ public class Ecdsa {
 
         k = hmac256(k, v, zero, d32, h1m);
         byte[] t = hmac256(k, v, null, null, null);
-        NativeMemory.Copy((nint)v, (nint)t, 32);
+        Buffer.BlockCopy(t, 0, v, 0, 32);
         k = hmac256(k, v, oneb, d32, h1m);
         t = hmac256(k, v, null, null, null);
-        NativeMemory.Copy((nint)v, (nint)t, 32);
+        Buffer.BlockCopy(t, 0, v, 0, 32);
 
         long[] kl = new long[8];
         long[] rx = new long[8];
@@ -221,7 +221,7 @@ public class Ecdsa {
 
         while (true) {
             t = hmac256(k, v, null, null, null);
-            NativeMemory.Copy((nint)v, (nint)t, 32);
+            Buffer.BlockCopy(t, 0, v, 0, 32);
             EcField256.FromBytesBE(v, 0, kl);
             if (!EcField256.IsZero(kl) && EcField256.Cmp(kl, cd.N) < 0) {
                 if (EcField256.ScalarMulG(EcField256.CurveP256, kl, rx, ry)) {
@@ -237,7 +237,7 @@ public class Ecdsa {
             }
             k = hmac256(k, v, zero, null, null);
             t = hmac256(k, v, null, null, null);
-            NativeMemory.Copy((nint)v, (nint)t, 32);
+            Buffer.BlockCopy(t, 0, v, 0, 32);
         }
     }
 

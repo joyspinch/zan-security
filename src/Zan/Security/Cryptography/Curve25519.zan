@@ -19,7 +19,7 @@ public class Curve25519 {
             return null;
         }
         byte[] outBuf = new byte[32];
-        long r = NativeMemory.X25519(scalar, point, outBuf);
+        long r = Buffer.X25519Hardware(scalar, point, outBuf);
         if (r != 0) {
             return null;
         }

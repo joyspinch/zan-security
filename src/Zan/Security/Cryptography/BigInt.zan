@@ -162,9 +162,17 @@ public class BigInt {
         return (4294967296UL - inv) & 4294967295UL;
     }
 
+    private static void zeroLimbs(long[] dst, int count) {
+        for (int i = 0; i < count; i = i + 1) { dst[i] = 0L; }
+    }
+
+    private static void copyLimbs(long[] src, long[] dst, int count) {
+        for (int i = 0; i < count; i = i + 1) { dst[i] = src[i]; }
+    }
+
     // 原地 Montgomery 乘积：dst = a * b * R^{-1} mod n，零中间分配。
     private static void montMulInto(long[] dst, long[] a, long[] b, long[] n, int k, ulong n0inv, long[] t) {
-        NativeMemory.Fill((nint)t, 0, (k + 2) * 8);
+        zeroLimbs(t, k + 2);
         for (int i = 0; i < k; i = i + 1) {
             ulong carry = 0;
             ulong bi = (ulong)b[i];
@@ -218,7 +226,7 @@ public class BigInt {
 
     // 通过原地翻倍计算 2^(bits) mod n（写入 k 长度数组 dst）
     private static void pow2modArr(long[] dst, int bits, long[] n, int k) {
-        NativeMemory.Fill((nint)dst, 0, k * 8);
+        zeroLimbs(dst, k);
         dst[0] = 1L;
         long[] subBuf = new long[k];
         for (int b = 0; b < bits; b = b + 1) {
@@ -315,12 +323,12 @@ public class BigInt {
         long[] outArr = new long[k];
         montMulInto(outArr, r0, oneArr, nd, k, n0inv, t);
 
-        NativeMemory.Fill((nint)ga, 0, k * 8);
-        NativeMemory.Fill((nint)r0, 0, k * 8);
-        NativeMemory.Fill((nint)r1, 0, k * 8);
-        NativeMemory.Fill((nint)tmp0, 0, k * 8);
-        NativeMemory.Fill((nint)tmp1, 0, k * 8);
-        NativeMemory.Fill((nint)t, 0, (k + 2) * 8);
+        zeroLimbs(ga, k);
+        zeroLimbs(r0, k);
+        zeroLimbs(r1, k);
+        zeroLimbs(tmp0, k);
+        zeroLimbs(tmp1, k);
+        zeroLimbs(t, k + 2);
         return makeFromArr(outArr, k);
     }
 
@@ -416,8 +424,8 @@ public class BigInt {
         long[] vn = new long[n];
         long[] un = new long[m + 1];
         if (shift == 0) {
-            NativeMemory.Copy((nint)vn, (nint)v, n * 8);
-            NativeMemory.Copy((nint)un, (nint)u, m * 8);
+            copyLimbs(v, vn, n);
+            copyLimbs(u, un, m);
         } else {
             long carry = 0L;
             for (int i = 0; i < n; i = i + 1) {
@@ -475,7 +483,7 @@ public class BigInt {
         }
         long[] rd = new long[n];
         if (shift == 0) {
-            NativeMemory.Copy((nint)rd, (nint)un, n * 8);
+            copyLimbs(un, rd, n);
         } else {
             long remCarry = 0L;
             int rshift = 16 - shift;

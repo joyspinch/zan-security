@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Interop;
 using Zan.Json;
 using System.Text;
 namespace Zan.Security.Cryptography;
@@ -120,11 +119,6 @@ public class Jwt {
         }
         int maxDecoded = (len / 4) * 3 + (rem == 0 ? 0 : (rem == 2 ? 1 : 2));
         byte[] result = new byte[maxDecoded > 0 ? maxDecoded : 1];
-        long written = NativeMemory.Base64Decode(result, text, (long)len);
-        if (written >= 0 && written == (long)maxDecoded) {
-            if (outLen != null && outLen.Count > 0) { outLen[0] = (int)written; }
-            return result;
-        }
         int o = 0;
         int acc = 0;
         int nbits = 0;

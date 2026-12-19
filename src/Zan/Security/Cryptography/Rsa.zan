@@ -43,7 +43,7 @@ public class Rsa {
         }
         if (nLen > 0 && nLen <= 512 && (n[nLen - 1] & 1) == 1) {
             byte[] outb = new byte[nLen];
-            long r = NativeMemory.RsaModPow(msg, (long)mLen, exp, (long)eLen, n, (long)nLen, outb);
+            long r = Buffer.RsaModPowHardware(msg, mLen, exp, eLen, n, nLen, outb);
             if (r == 0) { return outb; }
         }
         if (RequireHardware) { return null; }
@@ -370,13 +370,13 @@ public class Rsa {
         if (em == null) { return null; }
         if (pLen > 0 && qLen > 0 && dpLen > 0 && dqLen > 0 && qinvLen > 0) {
             byte[] outb = new byte[k];
-            long r = NativeMemory.RsaCrtModPow(em, (long)k,
-                                               p, (long)pLen,
-                                               q, (long)qLen,
-                                               dp, (long)dpLen,
-                                               dq, (long)dqLen,
-                                               qinv, (long)qinvLen,
-                                               outb, (long)k);
+            long r = Buffer.RsaCrtModPowHardware(em, k,
+                                                 p, pLen,
+                                                 q, qLen,
+                                                 dp, dpLen,
+                                                 dq, dqLen,
+                                                 qinv, qinvLen,
+                                                 outb, k);
             if (r == 0) { return outb; }
         }
         return ModExp(em, k, n, k, d, dLen);
@@ -395,8 +395,8 @@ public class Rsa {
         byte[] mHash = Sha256.Hash(msg, mLen);
         if (mHash == null || mHash.Length < 32) { return null; }
         byte[] mPrime = new byte[72];
-        NativeMemory.Copy((nint)mPrime + 8, mHash, 32);
-        NativeMemory.Copy((nint)mPrime + 40, salt, 32);
+        Buffer.BlockCopy(mHash, 0, mPrime, 8, 32);
+        Buffer.BlockCopy(salt, 0, mPrime, 40, 32);
         byte[] h = Sha256.Hash(mPrime, 72);
         if (h == null || h.Length < 32) { return null; }
         byte[] mask = mgf1(h, 32, dbLen, 0);
@@ -409,7 +409,7 @@ public class Rsa {
             em[off + dbLen - 32 + i] = (byte)((em[off + dbLen - 32 + i] & 255) ^ (salt[i] & 255));
         }
         em[off] = (byte)(em[off] & (255 >> (8 * emLen - emBits)));
-        NativeMemory.Copy((nint)em + (nint)(off + dbLen), h, 32);
+        Buffer.BlockCopy(h, 0, em, off + dbLen, 32);
         em[k - 1] = 188;
         return em;
     }
@@ -428,9 +428,9 @@ public class Rsa {
         if (p != null && q != null && dp != null && dq != null && qinv != null
             && pLen > 0 && qLen > 0 && dpLen > 0 && dqLen > 0 && qinvLen > 0) {
             byte[] crt = new byte[k];
-            if (NativeMemory.RsaCrtModPow(em, (long)k,
-                p, (long)pLen, q, (long)qLen, dp, (long)dpLen,
-                dq, (long)dqLen, qinv, (long)qinvLen, crt, (long)k) == 0) { sig = crt; }
+            if (Buffer.RsaCrtModPowHardware(em, k,
+                p, pLen, q, qLen, dp, dpLen,
+                dq, dqLen, qinv, qinvLen, crt, k) == 0) { sig = crt; }
         }
         if (sig == null) { sig = ModExp(em, k, n, k, d, dLen); }
         if (sig == null || sig.Length != k) { return null; }

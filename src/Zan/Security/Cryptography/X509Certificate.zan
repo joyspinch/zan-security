@@ -740,7 +740,7 @@ public class X509Certificate {
         X509Certificate cert = new X509Certificate();
         cert.rawDer = der; cert.rawDerLen = len;
         cert.tbs = new byte[tbsEnd - tbsStart];
-        NativeMemory.Copy(cert.tbs, (nint)der + (nint)tbsStart, cert.tbs.Length);
+        Buffer.BlockCopy(der, tbsStart, cert.tbs, 0, cert.tbs.Length);
         int versionEnd = Tlv(der, tbsEnd, p, 160);
         if (versionEnd < 0) { return null; }
         int verIntEnd = Tlv(der, versionEnd, p, 2);
@@ -774,7 +774,7 @@ public class X509Certificate {
         if (spkiEnd < 0) { return null; }
         cert.spkiLen = spkiEnd - spkiStart;
         cert.spki = new byte[cert.spkiLen];
-        NativeMemory.Copy(cert.spki, (nint)der + (nint)spkiStart, cert.spkiLen);
+        Buffer.BlockCopy(der, spkiStart, cert.spki, 0, cert.spkiLen);
         int algEnd = Tlv(der, spkiEnd, p, 48);
         if (algEnd < 0) { return null; }
         int algOidEnd = Tlv(der, algEnd, p, 6);
@@ -818,22 +818,22 @@ public class X509Certificate {
                 // Uncompressed P-256 point: 0x04 || X(32) || Y(32).
                 if (bitsEnd - p[0] != 65 || (der[p[0]] & 255) != 4) { return null; }
                 byte[] point = new byte[65];
-                NativeMemory.Copy(point, (nint)der + (nint)p[0], 65);
+                Buffer.BlockCopy(der, p[0], point, 0, 65);
                 if (!Ecdsa.ValidPublicKey(point, 65)) { return null; }
                 cert.ecX = new byte[32];
                 cert.ecY = new byte[32];
-                NativeMemory.Copy(cert.ecX, (nint)point + 1, 32);
-                NativeMemory.Copy(cert.ecY, (nint)point + 33, 32);
+                Buffer.BlockCopy(point, 1, cert.ecX, 0, 32);
+                Buffer.BlockCopy(point, 33, cert.ecY, 0, 32);
             } else if (cert.ecCurve == 384) {
                 // Uncompressed P-384 point: 0x04 || X(48) || Y(48).
                 if (bitsEnd - p[0] != 97 || (der[p[0]] & 255) != 4) { return null; }
                 byte[] point = new byte[97];
-                NativeMemory.Copy(point, (nint)der + (nint)p[0], 97);
+                Buffer.BlockCopy(der, p[0], point, 0, 97);
                 if (!Ecdsa.ValidPublicKeyP384(point, 97)) { return null; }
                 cert.ecX = new byte[48];
                 cert.ecY = new byte[48];
-                NativeMemory.Copy(cert.ecX, (nint)point + 1, 48);
-                NativeMemory.Copy(cert.ecY, (nint)point + 49, 48);
+                Buffer.BlockCopy(point, 1, cert.ecX, 0, 48);
+                Buffer.BlockCopy(point, 49, cert.ecY, 0, 48);
             } else {
                 return null;
             }
@@ -854,7 +854,7 @@ public class X509Certificate {
             // TLS 拒绝 < 2048-bit（256 字节）弱 RSA 公钥，且要求满足 RSA 公钥数学不变量。
             if (cert.rsaNLen < 256 || cert.rsaNLen > 512) { return null; }
             cert.rsaN = new byte[cert.rsaNLen];
-            NativeMemory.Copy(cert.rsaN, (nint)der + (nint)nStart, cert.rsaNLen);
+            Buffer.BlockCopy(der, nStart, cert.rsaN, 0, cert.rsaNLen);
             p[0] = nEnd;
             int eEnd = Tlv(der, keyEnd, p, 2);
             if (eEnd != keyEnd || eEnd <= p[0]) { return null; }
@@ -867,7 +867,7 @@ public class X509Certificate {
             cert.rsaELen = eEnd - eStart;
             if (cert.rsaELen < 1 || cert.rsaELen > 8) { return null; }
             cert.rsaE = new byte[cert.rsaELen];
-            NativeMemory.Copy(cert.rsaE, (nint)der + (nint)eStart, cert.rsaELen);
+            Buffer.BlockCopy(der, eStart, cert.rsaE, 0, cert.rsaELen);
             if (!Rsa.IsValidPublicKey(cert.rsaN, cert.rsaNLen, cert.rsaE, cert.rsaELen)) { return null; }
             p[0] = spkiEnd;
         }
@@ -999,7 +999,7 @@ public class X509Certificate {
         int sigEnd = Tlv(der, certEnd, p, 3);
         if (sigEnd != certEnd || sigEnd - p[0] < 2 || (der[p[0]] & 255) != 0) { return null; }
         cert.signature = new byte[sigEnd - p[0] - 1];
-        NativeMemory.Copy(cert.signature, (nint)der + (nint)(p[0] + 1), cert.signature.Length);
+        Buffer.BlockCopy(der, p[0] + 1, cert.signature, 0, cert.signature.Length);
         cert.issuerCN = SafeCommonName(der, cert.issuerNameStart, cert.issuerNameLen);
         cert.subjectCN = SafeCommonName(der, cert.subjectNameStart, cert.subjectNameLen);
         cert.issuer = "/CN=" + cert.issuerCN;
@@ -1114,7 +1114,7 @@ public class X509Certificate {
         int dbLen = em.Length - hashLen - 1;
         if (dbLen < hashLen + 1 || (em[em.Length - 1] & 255) != 188 || (em[0] & 128) != 0) { return false; }
         byte[] h = new byte[hashLen];
-        NativeMemory.Copy(h, (nint)em + (nint)dbLen, hashLen);
+        Buffer.BlockCopy(em, dbLen, h, 0, hashLen);
         byte[] mask = Rsa.mgf1(h, hashLen, dbLen, mgfAlgo);
         byte[] db = new byte[dbLen];
         for (int i = 0; i < dbLen; i = i + 1) { db[i] = (byte)((em[i] & 255) ^ (mask[i] & 255)); }
@@ -1124,8 +1124,8 @@ public class X509Certificate {
         byte[] mhash = mgfAlgo == 3 ? Sha384.Hash(data, data.Length)
             : (mgfAlgo == 4 ? Sha512.Hash(data, data.Length) : Sha256.Hash(data, data.Length));
         byte[] mprime = new byte[8 + hashLen + hashLen];
-        NativeMemory.Copy((nint)mprime + 8, mhash, hashLen);
-        NativeMemory.Copy((nint)mprime + 8 + hashLen, (nint)db + (nint)(dbLen - hashLen), hashLen);
+        Buffer.BlockCopy(mhash, 0, mprime, 8, hashLen);
+        Buffer.BlockCopy(db, dbLen - hashLen, mprime, 8 + hashLen, hashLen);
         byte[] expected = mgfAlgo == 3 ? Sha384.Hash(mprime, mprime.Length)
             : (mgfAlgo == 4 ? Sha512.Hash(mprime, mprime.Length) : Sha256.Hash(mprime, mprime.Length));
         for (int i = 0; i < hashLen; i = i + 1) { diff = diff | ((expected[i] & 255) ^ (h[i] & 255)); }
@@ -1203,7 +1203,7 @@ public class X509Certificate {
 
         X509Certificate cert = new X509Certificate();
         cert.rawDer = new byte[len];
-        NativeMemory.Copy(cert.rawDer, der, len);
+        Buffer.BlockCopy(der, 0, cert.rawDer, 0, len);
         cert.rawDerLen = len;
 
         // version [0] EXPLICIT
@@ -1254,7 +1254,7 @@ public class X509Certificate {
         if (spkiEnd < 0 || spkiEnd <= spkiStart || spkiEnd > tbsEnd) { return null; }
         cert.spkiLen = spkiEnd - spkiStart;
         cert.spki = new byte[cert.spkiLen];
-        NativeMemory.Copy(cert.spki, (nint)der + (nint)spkiStart, cert.spkiLen);
+        Buffer.BlockCopy(der, spkiStart, cert.spki, 0, cert.spkiLen);
         p[0] = spkiEnd;
 
         // extensions [3] EXPLICIT
