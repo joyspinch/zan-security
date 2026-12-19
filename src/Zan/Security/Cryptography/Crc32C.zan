@@ -37,7 +37,7 @@ public static class Crc32C {
         if (data == null || len <= 0) return crc;
         /* 跨平台硬件快路径（x86 SSE4.2 / ARMv8 CRC 指令）：运行时内核按
            8/4/2/1 字节块流水整段缓冲。-1 = 无硬件，落回下方路径。 */
-        long hw = NativeMemory.Crc32CUpdate((long)(crc ^ Crc32C.AllOnes), data, (long)len);
+        long hw = Buffer.Crc32CUpdate(crc ^ Crc32C.AllOnes, data, offset, len);
         if (hw >= 0) {
             return (int)(hw ^ 4294967295);
         }

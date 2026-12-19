@@ -1,5 +1,4 @@
 using System;
-using System.Interop;
 
 namespace Zan.Security.Cryptography;
 
@@ -63,7 +62,7 @@ public class Sm2 {
     // 把 v 的大端 32 字节写入 dst 的 off 处（Zan string 按字节写入）。
     private static void writeBE32(string dst, int off, BigInt v) {
         byte[] b = v.ToBytesBE(32);
-        NativeMemory.Copy((nint)dst + off, (nint)b, 32);
+        Buffer.CopyBytesToString(b, 0, dst, off, 32);
     }
 
     // SM2 签名。e 为 ZA||M 摘要；k 为每次签名使用的秘密数，
@@ -153,7 +152,7 @@ public class Sm2 {
         byte[] outb = new byte[klen];
         if (klen <= 0) { return outb; }
         byte[] buf = new byte[zLen + 4];
-        if (zLen > 0) { NativeMemory.Copy((nint)buf, (nint)z, zLen); }
+        if (zLen > 0) { Buffer.CopyString(z, 0, buf, 0, zLen); }
         int ct = 1; int pos = 0;
         while (pos < klen) {
             buf[zLen] = (byte)((ct >> 24) & 255); buf[zLen + 1] = (byte)((ct >> 16) & 255);
@@ -161,7 +160,7 @@ public class Sm2 {
             byte[] h = Sm3.Hash(buf, zLen + 4);
             int take = klen - pos;
             if (take > 32) { take = 32; }
-            NativeMemory.Copy((nint)outb + (nint)pos, (nint)h, take);
+            Buffer.BlockCopy(h, 0, outb, pos, take);
             pos = pos + take;
             ct = ct + 1;
         }
@@ -212,10 +211,10 @@ public class Sm2 {
         // C3 = SM3(x2 || M || y2)
         byte[] c3in = new byte[64 + msgLen];
         EcField256.ToBytesBE(kpx, c3in, 0);
-        if (msgLen > 0) { NativeMemory.Copy((nint)c3in + 32, (nint)msg, msgLen); }
+        if (msgLen > 0) { Buffer.CopyString(msg, 0, c3in, 32, msgLen); }
         EcField256.ToBytesBE(kpy, c3in, 32 + msgLen);
         byte[] c3 = Sm3.Hash(c3in, 64 + msgLen);
-        NativeMemory.Copy((nint)outb + 65, (nint)c3, 32);
+        Buffer.BlockCopy(c3, 0, outb, 65, 32);
 
         // C2 = M xor t
         for (int i = 0; i < msgLen; i = i + 1) {
@@ -268,7 +267,7 @@ public class Sm2 {
             m[i] = (byte)((cph[97 + i] & 255) ^ tb);
         }
         if (tNonZero == 0) {
-            NativeMemory.Fill((nint)m, 0, msgLen);
+            Buffer.Fill(m, 0, msgLen, 0);
             outLen[0] = -1;
             return null;
         }
@@ -276,7 +275,7 @@ public class Sm2 {
         // 校验 C3
         byte[] c3in = new byte[64 + msgLen];
         EcField256.ToBytesBE(kpx, c3in, 0);
-        if (msgLen > 0) { NativeMemory.Copy((nint)c3in + 32, (nint)m, msgLen); }
+        if (msgLen > 0) { Buffer.BlockCopy(m, 0, c3in, 32, msgLen); }
         EcField256.ToBytesBE(kpy, c3in, 32 + msgLen);
         byte[] c3 = Sm3.Hash(c3in, 64 + msgLen);
         int diff = 0;
@@ -284,7 +283,7 @@ public class Sm2 {
             diff = diff | ((c3[i] & 255) ^ (cph[65 + i] & 255));
         }
         if (diff != 0) {
-            NativeMemory.Fill((nint)m, 0, msgLen);
+            Buffer.Fill(m, 0, msgLen, 0);
             outLen[0] = -1;
             return null;
         }

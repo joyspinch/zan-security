@@ -224,7 +224,7 @@ public class Sm4 {
             int pad = 16 - (len % 16);
             int tot = len + pad;
             byte[] outb = new byte[tot];
-            long res = NativeMemory.Sm4CbcEncrypt(outb, data, (long)len, key, iv);
+            long res = Buffer.Sm4CbcEncryptHardware(outb, data, len, key, iv);
             if (res >= 0) {
                 outLen[0] = (int)res;
                 return outb;
@@ -276,13 +276,13 @@ public class Sm4 {
 
         // C 运行时内建 HW+SW 完整路径，返回值 < 0 必为填充校验失败，立即常数时间熔断。
         byte[] outb = new byte[len];
-        long res = NativeMemory.Sm4CbcDecrypt(outb, data, (long)len, key, iv);
+        long res = Buffer.Sm4CbcDecryptHardware(outb, data, len, key, iv);
         if (res >= 0) {
             int plainLen = (int)res;
             outLen[0] = plainLen;
             if (plainLen == len) { return outb; }
             byte[] resBytes = new byte[plainLen];
-            if (plainLen > 0) { NativeMemory.Copy((nint)resBytes, (nint)outb, plainLen); }
+            if (plainLen > 0) { Buffer.BlockCopy(outb, 0, resBytes, 0, plainLen); }
             return resBytes;
         }
         outLen[0] = -1;
