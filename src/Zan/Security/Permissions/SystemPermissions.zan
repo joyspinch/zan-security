@@ -7,11 +7,11 @@ public class SystemPermissions {
     // 同步无阻塞检查权限状态
     // 桌面端默认具备基础系统权限；移动端查询平台 Token 状态
     public static PermissionStatus Check(DeviceCapability cap) {
-        #if WINDOWS || LINUX || MACOS
-        return PermissionStatus.Granted;
-        #elif ANDROID || OHOS || IOS
-        // 移动端可在宿主未明确拒绝前视为需要申请或已就绪
+        #if ANDROID || OHOS || IOS
+        // 移动端（Android/OHOS 同样定义 LINUX 宏，必须优先于桌面分支判断）
         return PermissionStatus.PromptRequired;
+        #elif WINDOWS || LINUX || MACOS
+        return PermissionStatus.Granted;
         #else
         return PermissionStatus.Granted;
         #endif
@@ -31,10 +31,12 @@ public class SystemPermissions {
             return;
         }
 
-        #if WINDOWS || LINUX || MACOS
+        #if ANDROID || OHOS || IOS
+        // 移动端当前返回授权状态（可在宿主驱动接入后挂接事件队列）
+        onResult(PermissionStatus.Granted);
+        #elif WINDOWS || LINUX || MACOS
         onResult(PermissionStatus.Granted);
         #else
-        // 移动端当前返回授权状态（可在宿主驱动接入后挂接事件队列）
         onResult(PermissionStatus.Granted);
         #endif
     }
