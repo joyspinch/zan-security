@@ -38,8 +38,7 @@ public class Sha256 {
     public static byte[] Hash(string msg, int len) {
         if (len < 0) { return null; }
         if (len > 0 && (msg == null || len > msg.Length)) { return null; }
-        nint src = (len > 0 && msg != null) ? (nint)msg : (nint)"";
-        byte[] hw = NativeMemory.Sha256Bytes(src, (long)len);
+        byte[] hw = Buffer.Sha256Hardware(msg, 0, len);
         if (hw != null) {
             return hw;
         }
