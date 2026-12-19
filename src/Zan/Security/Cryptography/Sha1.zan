@@ -11,7 +11,7 @@ public class Sha1 {
     public static byte[] Hash(string msg, int len) {
         if (len < 0) { len = 0; }
         if (len > 0 && (msg == null || len > msg.Length)) { return null; }
-        byte[] hw = Buffer.Sha1Hardware(msg, 0, len);
+        byte[]? hw = Buffer.Sha1Hardware(msg, 0, len);
         if (hw != null) {
             return hw;
         }
@@ -34,7 +34,7 @@ public class Sha1 {
         if (data == null) { return null; }
         if (len < 0) { len = 0; }
         if (len > data.Length) { len = data.Length; }
-        byte[] hw = Buffer.Sha1Hardware(data, 0, len);
+        byte[]? hw = Buffer.Sha1Hardware(data, 0, len);
         if (hw != null) {
             return hw;
         }

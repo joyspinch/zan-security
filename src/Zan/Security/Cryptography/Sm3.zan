@@ -23,7 +23,7 @@ public class Sm3 {
     public static byte[] Hash(string msg, int len) {
         if (len < 0) { return null; }
         if (len > 0 && (msg == null || len > msg.Length)) { return null; }
-        byte[] hw = Buffer.Sm3Hardware(msg, 0, len);
+        byte[]? hw = Buffer.Sm3Hardware(msg, 0, len);
         if (hw != null) {
             return hw;
         }

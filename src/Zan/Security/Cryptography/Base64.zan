@@ -11,7 +11,7 @@ public class Base64 {
     // 将 len 字节编码为 Base64 文本。
     public static string Encode(string buf, int len) {
         if (buf == null || len <= 0) { return ""; }
-        string hw = Buffer.Base64EncodeHardware(buf, 0, len);
+        string? hw = Buffer.Base64EncodeHardware(buf, 0, len);
         if (hw != null) { return hw; }
 
         string a = ALPHA();
