@@ -388,7 +388,7 @@ public class RsaKey {
         if (plaintext == null || this.modulus == null || this.publicExponent == null || this.modulusLength <= 0) {
             return "";
         }
-        byte[] seed = RandomNumberGenerator.GetBytes(20);
+        byte[]? seed = RandomNumberGenerator.GetBytes(20);
         if (seed == null || seed.Length < 20) { return ""; }
         byte[] encrypted = Rsa.EncryptOaep(plaintext, plaintext.Length,
             this.modulus, this.modulusLength,

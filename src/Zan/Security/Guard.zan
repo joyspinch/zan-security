@@ -9,12 +9,20 @@ public class Guard {
     static bool armed;
     // 时钟偏差连续计次；连续两次超出阈值才终止（单次可能是调度抖动）。
     static int strikes;
-    static long baseTick;  // 系统粗粒度时钟基准（墙上时钟毫秒）
-    static long baseQpc;   // QueryPerformanceCounter 基准（ticks）
-    static long qpcFreq;   // QueryPerformanceCounter 频率（ticks/秒）
+    static long baseTick;  // 系统粗粒度/墙上时钟基准（毫秒）
+    static long baseQpc;   // 高精度单调时钟基准（ticks）
+    static long qpcFreq;   // 高精度单调时钟频率（ticks/秒）
 
     // 静默终止进程；检测到任何篡改时调用。
     public static void Trip() { Environment.Exit(3); }
+
+    private static long ReferenceClockMs() {
+        #if WINDOWS
+        return Debugger.SystemTickCount64();
+        #else
+        return DateTime.GetCurrentUnixMilliseconds();
+        #endif
+    }
 
     // 启动防护：一次性的反附加、计时基准以及后台
     // 看门狗。可安全调用一次；重复调用会被忽略。
@@ -23,14 +31,13 @@ public class Guard {
         Guard.armed = true;
         Guard.strikes = 0;
 
-        #if WINDOWS
         Guard.qpcFreq = Stopwatch.Frequency();
         Guard.baseQpc = Stopwatch.GetTimestamp();
-        Guard.baseTick = Debugger.SystemTickCount64();
-        Guard.CheckOnce();
-        #else
-        if (!Debugger.DenyAttach()) { Guard.Trip(); }
+        Guard.baseTick = Guard.ReferenceClockMs();
+        #if !WINDOWS
+        if (!Debugger.DenyAttach()) { Guard.Trip(); return; }
         #endif
+        Guard.CheckOnce();
 
         Thread.Start(Guard.Watch);
     }
@@ -48,22 +55,19 @@ public class Guard {
     // 后台看门狗：每秒一次（CPU 占用可忽略）。检测
     // 启动后附加的调试器以及明显的变速时钟缩放。
     private static void Watch() {
-        #if WINDOWS
         while (true) {
             Thread.Sleep(1000);
             Guard.CheckOnce();
-            // 两个独立的时钟，简单的变速外挂会
-            // 不一致地缩放它们：QueryPerformanceCounter 与 GetTickCount64。两者
-            // 都测量自 Arm() 以来的真实流逝时间；整个运行期间偏差超过 50%
-            // 远超出调度器抖动范围。
-            if (Guard.qpcFreq > 0) {
+            // 对比两个独立时钟源（Windows: QPC vs GetTickCount64；POSIX: 单调时钟 vs Unix 墙上时钟）：
+            // 简单的变速外挂会不一致地缩放它们；整个运行期间偏差超过 50% 远超出正常调度器抖动范围。
+            if (Guard.qpcFreq >= 1000L) {
                 long nowQpc = Stopwatch.GetTimestamp();
-                long qpcMs = (nowQpc - Guard.baseQpc) / (Guard.qpcFreq / 1000);
-                long tickMs = Debugger.SystemTickCount64() - Guard.baseTick;
-                if (tickMs > 3000) {
+                long qpcMs = (nowQpc - Guard.baseQpc) / (Guard.qpcFreq / 1000L);
+                long tickMs = Guard.ReferenceClockMs() - Guard.baseTick;
+                if (tickMs > 3000L) {
                     long diff = qpcMs - tickMs;
-                    if (diff < 0) { diff = 0 - diff; }
-                    if (diff > tickMs / 2) {
+                    if (diff < 0L) { diff = 0L - diff; }
+                    if (diff > tickMs / 2L) {
                         Guard.strikes = Guard.strikes + 1;
                         if (Guard.strikes >= 2) { Guard.Trip(); return; }
                     } else {
@@ -72,6 +76,5 @@ public class Guard {
                 }
             }
         }
-        #endif
     }
 }
