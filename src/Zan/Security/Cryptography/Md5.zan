@@ -186,8 +186,16 @@ public class Md5 {
         return Hex.Encode(h);
     }
 
+    public const long MaxFileBytes = 268435456L;
+
     // 计算文件的 MD5 并返回 32 位小写十六进制字符串。若文件不存在抛异常。
     public static string HashFile(string path) {
+        if (path == null || path == "") {
+            throw new ArgumentException("path is empty");
+        }
+        if (File.zan_embed_has(path) == 0 && File.GetSize64(path) > Md5.MaxFileBytes) {
+            throw new IOException("file too large for Md5.HashFile: " + path);
+        }
         byte[] data = File.ReadAllBytes(path);
         return HashToHex(data);
     }

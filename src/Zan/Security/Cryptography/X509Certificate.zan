@@ -1340,10 +1340,20 @@ public class X509Certificate {
         return X509Certificate.Parse(der, outLen[0]);
     }
 
+    public const long MaxPemFileBytes = 16777216L;
+
     // 从 PEM 文件读取并解析 X.509 证书。
     public static X509Certificate FromPemFile(string path) {
-        if (!File.Exists(path)) { return null; }
-        string pem = File.ReadAllText(path);
-        return X509Certificate.FromPem(pem);
+        if (path == null || path == "" || !File.Exists(path)) { return null; }
+        if (File.zan_embed_has(path) == 0) {
+            long sz = File.GetSize64(path);
+            if (sz < 0L || sz > X509Certificate.MaxPemFileBytes) { return null; }
+        }
+        try {
+            string pem = File.ReadAllText(path);
+            return X509Certificate.FromPem(pem);
+        } catch (Exception) {
+            return null;
+        }
     }
 }
