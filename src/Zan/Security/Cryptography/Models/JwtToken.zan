@@ -43,6 +43,40 @@ public class JwtToken {
     // 解码后的声明 JsonDoc 平面磁带对象（零 DOM 堆分配），解码失败时为 null。
     public JsonDoc PayloadDoc() { return payloadDoc; }
 
+    // 零 DOM 声明读取静态重载（基于 payloadDoc 直接按点路径读取，无效令牌或缺失键返回 fallback）。
+    public string Get(string path, string fallback = "") {
+        if (!this.valid || this.payloadDoc == null) { return fallback; }
+        return this.payloadDoc.Get(path, fallback);
+    }
+
+    public int Get(string path, int fallback) {
+        if (!this.valid || this.payloadDoc == null) { return fallback; }
+        return this.payloadDoc.Get(path, fallback);
+    }
+
+    public long Get(string path, long fallback) {
+        if (!this.valid || this.payloadDoc == null) { return fallback; }
+        return this.payloadDoc.Get(path, fallback);
+    }
+
+    public double Get(string path, double fallback) {
+        if (!this.valid || this.payloadDoc == null) { return fallback; }
+        return this.payloadDoc.Get(path, fallback);
+    }
+
+    public bool Get(string path, bool fallback) {
+        if (!this.valid || this.payloadDoc == null) { return fallback; }
+        return this.payloadDoc.Get(path, fallback);
+    }
+
+    // 将有效声明一跳反序列化为强类型实体 T；令牌无效时返回 default(T)。
+    public T Claims<T>() {
+        if (!this.valid || this.payloadJson == null || this.payloadJson.Length == 0) {
+            return default(T);
+        }
+        return Json.Deserialize<T>(this.payloadJson);
+    }
+
     // 解析后的 header 对象（惰性解析以保证向后兼容），解码或 JSON 解析失败时为 null。
     public JsonValue Header() {
         if (this.header == null && this.headerJson.Length > 0) {

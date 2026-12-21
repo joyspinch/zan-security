@@ -444,7 +444,7 @@ public class Jwt {
 
     // 仅解析并校验 RS256，然后对照显式输入验证 exp、nbf、iss 和 aud。
     public static JwtToken ParseRs256(string token, RsaKey publicKey,
-        long now, string issuer, string audience) {
+        long now, string issuer = "", string audience = "") {
         if (token == null) { return Jwt.fail("null token"); }
         JwtToken result = Jwt.parseParts(token, "RS256");
         if (result.error.Length > 0) { return result; }
@@ -461,5 +461,45 @@ public class Jwt {
         if (claimError.Length > 0) { return Jwt.fail(claimError); }
         result.valid = true;
         return result;
+    }
+
+    // 免显式字节长度的 HS256 签名重载。
+    public static string CreateHs256(string payloadJson, string secret) {
+        if (secret == null) { return ""; }
+        return Jwt.CreateHs256(payloadJson, secret, secret.Length);
+    }
+
+    // 强类型实体一跳签发 HS256 / RS256 JWT。
+    public static string SignHs256<T>(T payload, string secret) {
+        if ((object)payload == null || secret == null) { return ""; }
+        return Jwt.CreateHs256(Json.Serialize<T>(payload), secret, secret.Length);
+    }
+
+    public static string SignRs256<T>(T payload, RsaKey privateKey) {
+        if ((object)payload == null || privateKey == null) { return ""; }
+        return Jwt.CreateRs256(Json.Serialize<T>(payload), privateKey);
+    }
+
+    // 免显式字节长度且带默认空 iss/aud 的 HS256 解析重载。
+    public static JwtToken ParseHs256(string token, string secret, long now, string issuer = "", string audience = "") {
+        if (secret == null) { return Jwt.fail("invalid secret length"); }
+        return Jwt.ParseHs256(token, secret, secret.Length, now, issuer, audience);
+    }
+
+    // 一跳验签并提取强类型声明实体 T。
+    public static bool TryVerifyHs256<T>(string token, string secret, long now, out T claims,
+        string issuer = "", string audience = "") {
+        claims = default(T);
+        JwtToken parsed = Jwt.ParseHs256(token, secret, now, issuer, audience);
+        if (!parsed.valid) { return false; }
+        return Json.TryDeserialize<T>(parsed.payloadJson, out claims);
+    }
+
+    public static bool TryVerifyRs256<T>(string token, RsaKey publicKey, long now, out T claims,
+        string issuer = "", string audience = "") {
+        claims = default(T);
+        JwtToken parsed = Jwt.ParseRs256(token, publicKey, now, issuer, audience);
+        if (!parsed.valid) { return false; }
+        return Json.TryDeserialize<T>(parsed.payloadJson, out claims);
     }
 }

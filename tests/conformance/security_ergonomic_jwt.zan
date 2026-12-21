@@ -1,0 +1,55 @@
+using System;
+using Zan.Json;
+using Zan.Security.Cryptography;
+
+class SessionClaims {
+    public long uid;
+    public string role;
+    public long exp;
+    public string iss;
+}
+
+class Program {
+    static void Check(bool ok, string msg) {
+        if (!ok) { throw new Exception("FAIL: " + msg); }
+    }
+
+    static void Main() {
+        string secret = "zan-zero-ceremony-jwt-secret-key-2026";
+        SessionClaims src = new SessionClaims();
+        src.uid = 9527L;
+        src.role = "admin";
+        src.exp = 1800000000L;
+        src.iss = "zan.auth";
+
+        // 1. 1-line typed SignHs256 & zero-length-arg ParseHs256
+        string token = Jwt.SignHs256<SessionClaims>(src, secret);
+        Program.Check(token.Length > 20, "SignHs256 non-empty");
+
+        JwtToken parsed = Jwt.ParseHs256(token, secret, 1790000000L, "zan.auth");
+        Program.Check(parsed.IsValid(), "ParseHs256 valid");
+        Program.Check(parsed.Get("uid", 0L) == 9527L, "JwtToken.Get long");
+        Program.Check(parsed.Get("role", "") == "admin", "JwtToken.Get string");
+        Program.Check(parsed.Get("missing", "fallback") == "fallback", "JwtToken.Get fallback");
+
+        SessionClaims extracted = parsed.Claims<SessionClaims>();
+        Program.Check(extracted != null && extracted.uid == 9527L && extracted.role == "admin", "JwtToken.Claims<T>");
+
+        // 2. 1-hop TryVerifyHs256<T>
+        SessionClaims verified = null;
+        bool ok = Jwt.TryVerifyHs256<SessionClaims>(token, secret, 1790000000L, out verified, "zan.auth");
+        Program.Check(ok && verified != null && verified.uid == 9527L, "TryVerifyHs256 ok");
+
+        // 3. Reject expired & bad secret
+        SessionClaims bad = null;
+        Program.Check(!Jwt.TryVerifyHs256<SessionClaims>(token, secret, 1800000001L, out bad), "expired rejected");
+        Program.Check(!Jwt.TryVerifyHs256<SessionClaims>(token, "wrong-secret", 1790000000L, out bad), "wrong secret rejected");
+
+        // 4. CreateHs256(payloadJson, secret) overload with Json.Obj
+        string tok2 = Jwt.CreateHs256(Json.Obj("sub", "u42", "vip", true, "exp", 1800000000L), secret);
+        JwtToken p2 = Jwt.ParseHs256(tok2, secret, 1700000000L);
+        Program.Check(p2.IsValid() && p2.Get("sub") == "u42" && p2.Get("vip", false) == true, "Json.Obj + CreateHs256");
+
+        Console.WriteLine("security_ergonomic_jwt PASS");
+    }
+}
