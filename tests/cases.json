@@ -57,6 +57,19 @@
     "out": "tests/conformance/crypto_x25519.out",
     "src": "tests/conformance/crypto_x25519.zan"
   },
+  "guomi_standard_scalar_suite": {
+    "arc": true,
+    "env": {
+      "ZAN_NO_HWACCEL": "1"
+    },
+    "out": "tests/conformance/guomi_standard_suite.out",
+    "src": "tests/conformance/guomi_standard_suite.zan"
+  },
+  "guomi_standard_suite": {
+    "arc": true,
+    "out": "tests/conformance/guomi_standard_suite.out",
+    "src": "tests/conformance/guomi_standard_suite.zan"
+  },
   "hardware_intrinsics": {
     "arc": true,
     "out": "tests/conformance/hardware_intrinsics.out",

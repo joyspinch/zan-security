@@ -7,6 +7,7 @@ internal class EcCurveData {
     internal int Curve;
     internal long[] P;
     internal long[] N;
+    internal long[] B;
     internal long[] Gx;
     internal long[] Gy;
     // 4-bit 2-Comb 表（索引 1..15，每个仿射点占 8 limb）

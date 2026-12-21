@@ -3,15 +3,19 @@ using System.Interop;
 
 namespace Zan.Security.Cryptography;
 
-// 256-bit 素数域定长 8x32-bit Limb 运算与 Jacobian 椭圆曲线核心引擎。
-// 统一服务于 Secp256k1 (curve=0)、NIST P-256 (curve=1) 与 SM2 (curve=2)：
-// - 8x32-bit 零分配定长 Limb + 36 乘特化平方；
-// - 三曲线专属 Solinas / 伪梅森快速约简（零除法、零堆分配）；
-// - 常数时间 Fermat 加法链模逆 (a^(p-2)) 与 Secp256k1 模平方根 (a^((p+1)/4))；
-// - EFD dbl-2009-l (a=0, 2M+5S) / dbl-2001-b (a=-3, 3M+5S) 与 madd-2007-bl (7M+4S)；
-// - 固定基点 G 预计算 4-bit 2-Comb 表（30 仿射点，Montgomery 批量求逆，仅 31 倍点 + ~60 混合点加）；
-// - Shamir 4-bit 交错窗口双标量乘（u1*G + u2*Q，倍点减半 + 批量仿射混合点加）。
+// 256-bit 素数域定长 8x32-bit Limb 运算与 Jacobian 椭圆曲线核心工作区。
+// 采用线程槽无锁租借池（[ThreadStatic] 槽号 + 静态槽表，可重入安全），将单次
+// ScalarMulG / ScalarMulAffine / ShamirMul / IsOnCurve / FeInv 的 ~140 次堆数组分配降至 0。
 internal class EcScratch {
+    private const int PoolCap = 64;
+    private static object s_poolLock = new object();
+    private static EcScratch[] s_pool = new EcScratch[64];
+    private static int s_nextSlot = 0;
+
+    [ThreadStatic]
+    private static int t_slot;
+
+    internal bool InUse;
     internal long[] Prod;
     internal long[] T1;
     internal long[] T2;
@@ -22,7 +26,35 @@ internal class EcScratch {
     internal long[] T7;
     internal long[] T8;
 
+    // FeInv / Sqrt 加法链工作寄存器（至多 12 组 8-limb）
+    internal long[] Inv0;
+    internal long[] Inv1;
+    internal long[] Inv2;
+    internal long[] Inv3;
+    internal long[] Inv4;
+    internal long[] Inv5;
+    internal long[] Inv6;
+    internal long[] Inv7;
+    internal long[] Inv8;
+    internal long[] Inv9;
+    internal long[] Inv10;
+    internal long[] Inv11;
+
+    // 标量乘累加 Jacobian 点与 4-bit 窗口仿射预计算缓冲
+    internal long[] Rx;
+    internal long[] Ry;
+    internal long[] Rz;
+    internal long[][] WinJx;
+    internal long[][] WinJy;
+    internal long[][] WinJz;
+    internal long[][] WinPref;
+    internal long[][] WinAx;
+    internal long[][] WinAy;
+    internal long[] BatchAcc;
+    internal long[] BatchInv;
+
     internal EcScratch() {
+        this.InUse = false;
         this.Prod = new long[16];
         this.T1 = new long[8];
         this.T2 = new long[8];
@@ -32,5 +64,77 @@ internal class EcScratch {
         this.T6 = new long[8];
         this.T7 = new long[8];
         this.T8 = new long[8];
+
+        this.Inv0 = new long[8];
+        this.Inv1 = new long[8];
+        this.Inv2 = new long[8];
+        this.Inv3 = new long[8];
+        this.Inv4 = new long[8];
+        this.Inv5 = new long[8];
+        this.Inv6 = new long[8];
+        this.Inv7 = new long[8];
+        this.Inv8 = new long[8];
+        this.Inv9 = new long[8];
+        this.Inv10 = new long[8];
+        this.Inv11 = new long[8];
+
+        this.Rx = new long[8];
+        this.Ry = new long[8];
+        this.Rz = new long[8];
+
+        this.WinJx = new long[15][];
+        this.WinJy = new long[15][];
+        this.WinJz = new long[15][];
+        this.WinPref = new long[15][];
+        for (int i = 0; i < 15; i = i + 1) {
+            this.WinJx[i] = new long[8];
+            this.WinJy[i] = new long[8];
+            this.WinJz[i] = new long[8];
+            this.WinPref[i] = new long[8];
+        }
+        this.WinAx = new long[16][];
+        this.WinAy = new long[16][];
+        for (int i = 0; i < 16; i = i + 1) {
+            this.WinAx[i] = new long[8];
+            this.WinAy[i] = new long[8];
+        }
+        this.BatchAcc = new long[8];
+        this.BatchInv = new long[8];
+    }
+
+    internal static EcScratch Acquire() {
+        int slot = EcScratch.t_slot;
+        if (slot == 0) {
+            lock (EcScratch.s_poolLock) {
+                slot = EcScratch.t_slot;
+                if (slot == 0) {
+                    int n = EcScratch.s_nextSlot + 1;
+                    if (n > 0 && n < PoolCap) {
+                        EcScratch.s_nextSlot = n;
+                        EcScratch.s_pool[n] = new EcScratch();
+                        slot = n;
+                    } else {
+                        slot = -1;
+                    }
+                    EcScratch.t_slot = slot;
+                }
+            }
+        }
+        if (slot > 0) {
+            EcScratch sc = EcScratch.s_pool[slot];
+            if (sc != null && !sc.InUse) {
+                sc.InUse = true;
+                return sc;
+            }
+        }
+        EcScratch fallback = new EcScratch();
+        fallback.InUse = true;
+        return fallback;
+    }
+
+    internal static void Release(EcScratch sc) {
+        if (sc != null) {
+            sc.InUse = false;
+        }
     }
 }

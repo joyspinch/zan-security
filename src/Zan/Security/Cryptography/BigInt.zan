@@ -40,20 +40,52 @@ public class BigInt {
 
     private static BigInt makeFromArr(long[] arr, int n) {
         while (n > 1 && arr[n - 1] == 0L) { n = n - 1; }
-        List<long> limbs = new List<long>();
-        limbs.Reserve(n);
-        for (int i = 0; i < n; i = i + 1) { limbs.Add(arr[i]); }
+        List<long> limbs = new List<long>(n);
+        for (int i = 0; i < n; i = i + 1) { limbs.Add(arr[i] & 4294967295L); }
         BigInt b = new BigInt();
         b.d = limbs;
         return b;
     }
 
-    // 从大端序字节缓冲区构建 BigInt。
-    // 大端序字节缓冲区 → BigInt（RSA/SM2 整数编码的标准字节序）。
-    public static BigInt FromBytesBE(string buf, int len) {
+    internal static BigInt FromLimbs8(long[] src) {
+        if (src == null || src.Length < 8) { return Zero(); }
+        return makeFromArr(src, 8);
+    }
+
+    // 从大端序字节缓冲区构建 BigInt（byte[] 零拷贝直读，避免隐式转 string 的防御性堆复制）。
+    public static BigInt FromBytesBE(byte[] buf, int offset, int len) {
+        if (buf == null || len <= 0 || offset < 0 || offset > buf.Length) { return Zero(); }
+        if (len > buf.Length - offset) { len = buf.Length - offset; }
         if (len <= 0) { return Zero(); }
-        List<long> limbs = new List<long>();
-        limbs.Reserve((len + 3) / 4);
+        List<long> limbs = new List<long>((len + 3) >> 2);
+        int i = offset + len - 1;
+        int shift = 0;
+        long cur = 0L;
+        while (i >= offset) {
+            cur = cur | (((long)(buf[i] & 255)) << shift);
+            shift = shift + 8;
+            if (shift == 32) {
+                limbs.Add(cur & 4294967295L);
+                cur = 0L;
+                shift = 0;
+            }
+            i = i - 1;
+        }
+        if (shift > 0) { limbs.Add(cur & 4294967295L); }
+        if (limbs.Count == 0) { limbs.Add(0L); }
+        return Make(limbs);
+    }
+
+    public static BigInt FromBytesBE(byte[] buf, int len) {
+        return FromBytesBE(buf, 0, len);
+    }
+
+    // 从大端序字符串字节缓冲区构建 BigInt（RSA/SM2 整数编码的标准字节序）。
+    public static BigInt FromBytesBE(string buf, int len) {
+        if (buf == null || len <= 0) { return Zero(); }
+        if (len > buf.Length) { len = buf.Length; }
+        if (len <= 0) { return Zero(); }
+        List<long> limbs = new List<long>((len + 3) >> 2);
         int i = len - 1;
         int shift = 0; long cur = 0L;
         while (i >= 0) {

@@ -1,0 +1,663 @@
+using System;
+
+namespace Zan.Security.Cryptography;
+
+// SM2 工业级全套国密标准封装（GB/T 32918.1~4 / GM/T 0003.1~4 / GM/T 0009）：
+// - 密钥对安全生成（GenerateKeyPair）与公钥派生（DerivePublicKey）
+// - 公钥压缩/解压缩（04 未压缩 65B <-> 02/03 压缩 33B，兼容 64B 裸 X||Y，强制曲线方程验证）
+// - GM/T 0009 标准用户标识杂凑 ZA 与待签消息摘要 e = SM3(ZA || M)
+// - 一体化数据签名与验签（SignData / VerifyData，支持 64B R||S 与严格 ASN.1 DER 双格式）
+// - 标准 C1C3C2 与兼容旧版 BouncyCastle/硬件密码机的 C1C2C3 公钥加解密与双向无损转换
+// - GM/T 0003.3 / GB/T 32918.3 认证密钥协商协议（KeyExchange，含可选 S1/S2 双向密钥确认标签）
+public partial class Sm2 {
+    public const string DefaultUserId = "1234567812345678";
+
+    // SM2 曲线常数 a, b, xG, yG 的固定 128 字节大端串联（用于计算 ZA）
+    private static byte[] s_zaCurveParams;
+
+    private static byte[] GetZaCurveParams() {
+        if (Sm2.s_zaCurveParams != null) { return Sm2.s_zaCurveParams; }
+        Sm2.init();
+        byte[] buf = new byte[128];
+        // a = FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFC
+        byte[] aBytes = Hex.Decode("FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFC");
+        EcCurveData cd = EcField256.GetCurve(EcField256.CurveSm2);
+        Buffer.BlockCopy(aBytes, 0, buf, 0, 32);
+        EcField256.ToBytesBE(cd.B, buf, 32);
+        EcField256.ToBytesBE(cd.Gx, buf, 64);
+        EcField256.ToBytesBE(cd.Gy, buf, 96);
+        Sm2.s_zaCurveParams = buf;
+        return buf;
+    }
+
+    // 解析公钥字节流（支持 65B `04||X||Y`、64B `X||Y`、33B `02/03||X`）并校验点落在 SM2 曲线上。
+    private static bool TryParsePublicKeyLimbs(byte[] pubKey, long[] outX, long[] outY) {
+        Sm2.init();
+        if (pubKey == null) { return false; }
+        int len = pubKey.Length;
+        if (len == 65) {
+            if ((pubKey[0] & 255) != 4) { return false; }
+            EcField256.FromBytesBE(pubKey, 1, outX);
+            EcField256.FromBytesBE(pubKey, 33, outY);
+            return EcField256.IsOnCurve(EcField256.CurveSm2, outX, outY);
+        }
+        if (len == 64) {
+            EcField256.FromBytesBE(pubKey, 0, outX);
+            EcField256.FromBytesBE(pubKey, 32, outY);
+            return EcField256.IsOnCurve(EcField256.CurveSm2, outX, outY);
+        }
+        if (len == 33) {
+            int prefix = pubKey[0] & 255;
+            if (prefix != 2 && prefix != 3) { return false; }
+            EcField256.FromBytesBE(pubKey, 1, outX);
+            if (!EcField256.Sm2RecoverY(outX, prefix & 1, outY)) { return false; }
+            return EcField256.IsOnCurve(EcField256.CurveSm2, outX, outY);
+        }
+        return false;
+    }
+
+    private static bool TryParsePrivateKeyScalar(byte[] privateKey, out BigInt dOut) {
+        Sm2.init();
+        dOut = null;
+        if (privateKey == null || privateKey.Length != 32) { return false; }
+        BigInt d = BigInt.FromBytesBE(privateKey, 0, 32);
+        if (BigInt.Cmp(d, BigInt.One()) < 0 || BigInt.Cmp(d, Sm2.NMinus1) >= 0) {
+            return false;
+        }
+        dOut = d;
+        return true;
+    }
+
+    // 生成符合 GM/T 0003.1 的安全随机 SM2 密钥对（私钥 d ∈ [1, n-2]）。
+    public static Sm2KeyPair GenerateKeyPair() {
+        Sm2.init();
+        BigInt d = Sm2.RandomScalarInRange(Sm2.NMinus2);
+        if (d == null) {
+            throw new InvalidOperationException("SM2 key generation CSPRNG failure");
+        }
+        long[] dl = new long[8];
+        Sm2.scalarToLimbs(d, dl);
+        long[] px = new long[8];
+        long[] py = new long[8];
+        if (!EcField256.ScalarMulG(EcField256.CurveSm2, dl, px, py)) {
+            throw new InvalidOperationException("SM2 base point multiplication failure");
+        }
+
+        byte[] priv = d.ToBytesBE(32);
+        byte[] uncomp = new byte[65];
+        uncomp[0] = 4;
+        EcField256.ToBytesBE(px, uncomp, 1);
+        EcField256.ToBytesBE(py, uncomp, 33);
+
+        byte[] comp = new byte[33];
+        comp[0] = (byte)(2 + (int)(py[0] & 1L));
+        Buffer.BlockCopy(uncomp, 1, comp, 1, 32);
+        return new Sm2KeyPair(priv, uncomp, comp);
+    }
+
+    // 从 32 字节私钥派生公钥（compressed=false 返回 65 字节 `04||X||Y`，compressed=true 返回 33 字节 `02/03||X`）。
+    public static byte[] DerivePublicKey(byte[] privateKey, bool compressed) {
+        BigInt d;
+        if (!TryParsePrivateKeyScalar(privateKey, out d)) { return null; }
+        long[] dl = new long[8];
+        Sm2.scalarToLimbs(d, dl);
+        long[] px = new long[8];
+        long[] py = new long[8];
+        if (!EcField256.ScalarMulG(EcField256.CurveSm2, dl, px, py)) { return null; }
+        if (compressed) {
+            byte[] comp = new byte[33];
+            comp[0] = (byte)(2 + (int)(py[0] & 1L));
+            EcField256.ToBytesBE(px, comp, 1);
+            return comp;
+        }
+        byte[] uncomp = new byte[65];
+        uncomp[0] = 4;
+        EcField256.ToBytesBE(px, uncomp, 1);
+        EcField256.ToBytesBE(py, uncomp, 33);
+        return uncomp;
+    }
+
+    public static byte[] DerivePublicKey(byte[] privateKey) {
+        return DerivePublicKey(privateKey, false);
+    }
+
+    // 校验公钥（33B 压缩 / 64B 裸坐标 / 65B 未压缩）是否为合法曲线非无穷远点。
+    public static bool IsValidPublicKey(byte[] publicKey) {
+        long[] qx = new long[8];
+        long[] qy = new long[8];
+        return TryParsePublicKeyLimbs(publicKey, qx, qy);
+    }
+
+    // 将公钥压缩为 33 字节 `02/03 || X` 格式。
+    public static byte[] CompressPublicKey(byte[] publicKey) {
+        long[] qx = new long[8];
+        long[] qy = new long[8];
+        if (!TryParsePublicKeyLimbs(publicKey, qx, qy)) { return null; }
+        byte[] comp = new byte[33];
+        comp[0] = (byte)(2 + (int)(qy[0] & 1L));
+        EcField256.ToBytesBE(qx, comp, 1);
+        return comp;
+    }
+
+    // 将 33 字节压缩公钥或 64 字节裸坐标公钥还原为标准 65 字节 `04 || X || Y` 未压缩公钥。
+    public static byte[] DecompressPublicKey(byte[] publicKey) {
+        long[] qx = new long[8];
+        long[] qy = new long[8];
+        if (!TryParsePublicKeyLimbs(publicKey, qx, qy)) { return null; }
+        byte[] uncomp = new byte[65];
+        uncomp[0] = 4;
+        EcField256.ToBytesBE(qx, uncomp, 1);
+        EcField256.ToBytesBE(qy, uncomp, 33);
+        return uncomp;
+    }
+
+    // 计算 GM/T 0003.2 / GM/T 0009 用户杂凑值 ZA = SM3(ENTLA || IDA || a || b || xG || yG || xA || yA)。
+    // IDA 的比特长度 ENTLA 必须可放入 16 位无符号整数（字节长度 <= 8191）。
+    public static byte[] ComputeZaBytes(byte[] userIdBytes, byte[] publicKey) {
+        int idLen = userIdBytes != null ? userIdBytes.Length : 0;
+        if (idLen > 8191) { return null; }
+        long[] qx = new long[8];
+        long[] qy = new long[8];
+        if (!TryParsePublicKeyLimbs(publicKey, qx, qy)) { return null; }
+
+        int entlaBits = idLen << 3;
+        int totalLen = 2 + idLen + 128 + 64;
+        byte[] buf = new byte[totalLen];
+        buf[0] = (byte)((entlaBits >> 8) & 255);
+        buf[1] = (byte)(entlaBits & 255);
+        if (idLen > 0) {
+            Buffer.BlockCopy(userIdBytes, 0, buf, 2, idLen);
+        }
+        byte[] params128 = GetZaCurveParams();
+        Buffer.BlockCopy(params128, 0, buf, 2 + idLen, 128);
+        EcField256.ToBytesBE(qx, buf, 130 + idLen);
+        EcField256.ToBytesBE(qy, buf, 162 + idLen);
+
+        byte[] za = new byte[32];
+        Sm3.HashInto(buf, 0, totalLen, za, 0);
+        return za;
+    }
+
+    public static byte[] ComputeZa(string userId, byte[] publicKey) {
+        string uid = userId != null ? userId : DefaultUserId;
+        int idLen = uid.Length;
+        if (idLen > 8191) { return null; }
+        byte[] uidBytes = new byte[idLen];
+        if (idLen > 0) {
+            Buffer.CopyString(uid, 0, uidBytes, 0, idLen);
+        }
+        return ComputeZaBytes(uidBytes, publicKey);
+    }
+
+    // 计算标准 SM2 签名消息摘要 e = SM3(ZA || M)。
+    public static byte[] ComputeMessageDigest(string userId, byte[] publicKey, byte[] message) {
+        byte[] za = ComputeZa(userId, publicKey);
+        if (za == null) { return null; }
+        int mLen = message != null ? message.Length : 0;
+        byte[] buf = new byte[32 + mLen];
+        Buffer.BlockCopy(za, 0, buf, 0, 32);
+        if (mLen > 0) {
+            Buffer.BlockCopy(message, 0, buf, 32, mLen);
+        }
+        byte[] digest = new byte[32];
+        Sm3.HashInto(buf, 0, 32 + mLen, digest, 0);
+        return digest;
+    }
+
+    // ===== GM/T 0009 ASN.1 DER 签名编解码（SEQUENCE { INTEGER r, INTEGER s }）=====
+
+    private static int MeasureDerIntValue(byte[] be32, out int startIdx, out bool prependZero) {
+        int s = 0;
+        while (s < 31 && (be32[s] & 255) == 0) {
+            s = s + 1;
+        }
+        startIdx = s;
+        prependZero = (be32[s] & 128) != 0;
+        return (32 - s) + (prependZero ? 1 : 0);
+    }
+
+    // 将 64 字节裸签名 `r(32B) || s(32B)` 编码为 GM/T 0009 标准 ASN.1 DER 字节流。
+    public static byte[] EncodeDerSignature(byte[] rawSignature64) {
+        if (rawSignature64 == null || rawSignature64.Length != 64) { return null; }
+        byte[] r32 = new byte[32];
+        byte[] s32 = new byte[32];
+        Buffer.BlockCopy(rawSignature64, 0, r32, 0, 32);
+        Buffer.BlockCopy(rawSignature64, 32, s32, 0, 32);
+
+        int rStart; bool rPad;
+        int rValLen = MeasureDerIntValue(r32, out rStart, out rPad);
+        int sStart; bool sPad;
+        int sValLen = MeasureDerIntValue(s32, out sStart, out sPad);
+
+        int seqBodyLen = 2 + rValLen + 2 + sValLen;
+        byte[] der = new byte[2 + seqBodyLen];
+        int p = 0;
+        der[p] = 48; // SEQUENCE (0x30)
+        der[p + 1] = (byte)seqBodyLen;
+        p = p + 2;
+
+        der[p] = 2; // INTEGER (0x02)
+        der[p + 1] = (byte)rValLen;
+        p = p + 2;
+        if (rPad) {
+            der[p] = 0;
+            p = p + 1;
+        }
+        Buffer.BlockCopy(r32, rStart, der, p, 32 - rStart);
+        p = p + (32 - rStart);
+
+        der[p] = 2; // INTEGER (0x02)
+        der[p + 1] = (byte)sValLen;
+        p = p + 2;
+        if (sPad) {
+            der[p] = 0;
+            p = p + 1;
+        }
+        Buffer.BlockCopy(s32, sStart, der, p, 32 - sStart);
+        return der;
+    }
+
+    private static bool ReadStrictDerInt32(byte[] der, ref int pos, int end, byte[] dst32) {
+        if (pos + 2 > end || (der[pos] & 255) != 2) { return false; }
+        int len = der[pos + 1] & 255;
+        pos = pos + 2;
+        if (len <= 0 || len > 33 || pos + len > end) { return false; }
+        // 严格 DER 正整数校验：最高位不得为 1（负数）；前导 0x00 仅在下一字节最高位为 1 时允许
+        int first = der[pos] & 255;
+        if ((first & 128) != 0) { return false; }
+        if (first == 0) {
+            if (len == 1) { return false; } // r, s 不能为 0
+            if ((der[pos + 1] & 128) == 0) { return false; } // 冗余前导零
+            pos = pos + 1;
+            len = len - 1;
+        }
+        if (len > 32) { return false; }
+        Buffer.Fill(dst32, 0, 32, 0);
+        Buffer.BlockCopy(der, pos, dst32, 32 - len, len);
+        pos = pos + len;
+        return true;
+    }
+
+    // 将 ASN.1 DER 编码的 SM2 签名严格解码为 64 字节裸签名 `r(32B) || s(32B)`。
+    public static byte[] DecodeDerSignature(byte[] derSignature) {
+        if (derSignature == null || derSignature.Length < 8 || derSignature.Length > 72) { return null; }
+        if ((derSignature[0] & 255) != 48) { return null; }
+        int seqLen = derSignature[1] & 255;
+        if ((seqLen & 128) != 0 || 2 + seqLen != derSignature.Length) { return null; }
+        int pos = 2;
+        int end = derSignature.Length;
+        byte[] raw = new byte[64];
+        byte[] r32 = new byte[32];
+        byte[] s32 = new byte[32];
+        if (!ReadStrictDerInt32(derSignature, ref pos, end, r32)) { return null; }
+        if (!ReadStrictDerInt32(derSignature, ref pos, end, s32)) { return null; }
+        if (pos != end) { return null; }
+        Buffer.BlockCopy(r32, 0, raw, 0, 32);
+        Buffer.BlockCopy(s32, 0, raw, 32, 32);
+        return raw;
+    }
+
+    // ===== 一体化国密数据签名与验签（自动完成 ZA 与 SM3(ZA||M)）=====
+
+    public static byte[] SignData(byte[] privateKey, byte[] message, string userId, bool derFormat) {
+        BigInt d;
+        if (!TryParsePrivateKeyScalar(privateKey, out d)) { return null; }
+        byte[] pub = DerivePublicKey(privateKey, false);
+        if (pub == null) { return null; }
+        byte[] digest = ComputeMessageDigest(userId != null ? userId : DefaultUserId, pub, message);
+        if (digest == null) { return null; }
+        BigInt e = BigInt.FromBytesBE(digest, 0, 32);
+        byte[] sig64 = new byte[64];
+        if (!Sm2.SignDigestBytes(e, d, null, sig64)) { return null; }
+        return derFormat ? EncodeDerSignature(sig64) : sig64;
+    }
+
+    public static byte[] SignData(byte[] privateKey, byte[] message, string userId) {
+        return SignData(privateKey, message, userId, false);
+    }
+
+    public static byte[] SignData(byte[] privateKey, byte[] message) {
+        return SignData(privateKey, message, DefaultUserId, false);
+    }
+
+    // 验证 SM2 数据签名（公钥支持 33B 压缩 / 64B / 65B 未压缩；签名自动识别 64B R||S 或 ASN.1 DER）。
+    public static bool VerifyData(byte[] publicKey, byte[] message, byte[] signature, string userId) {
+        if (publicKey == null || signature == null) { return false; }
+        long[] qx = new long[8];
+        long[] qy = new long[8];
+        if (!TryParsePublicKeyLimbs(publicKey, qx, qy)) { return false; }
+
+        byte[] raw64 = signature;
+        if (signature.Length != 64) {
+            raw64 = DecodeDerSignature(signature);
+            if (raw64 == null) { return false; }
+        }
+
+        byte[] uncomp = new byte[65];
+        uncomp[0] = 4;
+        EcField256.ToBytesBE(qx, uncomp, 1);
+        EcField256.ToBytesBE(qy, uncomp, 33);
+
+        byte[] digest = ComputeMessageDigest(userId != null ? userId : DefaultUserId, uncomp, message);
+        if (digest == null) { return false; }
+
+        BigInt e = BigInt.FromBytesBE(digest, 0, 32);
+        BigInt r = BigInt.FromBytesBE(raw64, 0, 32);
+        BigInt s = BigInt.FromBytesBE(raw64, 32, 32);
+        return Sm2.VerifyLimbs(e, qx, qy, r, s);
+    }
+
+    public static bool VerifyData(byte[] publicKey, byte[] message, byte[] signature) {
+        return VerifyData(publicKey, message, signature, DefaultUserId);
+    }
+
+    // ===== 工业级 byte[] SM2 公钥加解密（标准 C1C3C2 与兼容 C1C2C3）=====
+
+    // 标准 GM/T 0003.4 C1C3C2 加密（输出 `0x04 || X1(32B) || Y1(32B) || C3(32B) || C2(len)`）。
+    public static byte[] Encrypt(byte[] publicKey, byte[] plaintext) {
+        if (plaintext == null || plaintext.Length == 0 || plaintext.Length > 2147483591 - 97) {
+            return null;
+        }
+        long[] qx = new long[8];
+        long[] qy = new long[8];
+        if (!TryParsePublicKeyLimbs(publicKey, qx, qy)) { return null; }
+
+        int msgLen = plaintext.Length;
+        long[] kl = new long[8];
+        long[] c1x = new long[8];
+        long[] c1y = new long[8];
+        long[] kpx = new long[8];
+        long[] kpy = new long[8];
+        byte[] z = new byte[64];
+
+        for (int attempt = 0; attempt < 16; attempt = attempt + 1) {
+            BigInt k = Sm2.RandomScalarInRange(Sm2.NMinus1);
+            if (k == null) { return null; }
+            Sm2.scalarToLimbs(k, kl);
+            if (!EcField256.ScalarMulG(EcField256.CurveSm2, kl, c1x, c1y)) { continue; }
+            if (!EcField256.ScalarMulAffine(EcField256.CurveSm2, kl, qx, qy, kpx, kpy)) { continue; }
+
+            EcField256.ToBytesBE(kpx, z, 0);
+            EcField256.ToBytesBE(kpy, z, 32);
+            byte[] t = Sm3.Kdf(z, 0, 64, msgLen);
+            Buffer.Fill(z, 0, 64, 0);
+            if (t == null) { return null; }
+
+            int tNonZero = 0;
+            for (int i = 0; i < msgLen; i = i + 1) { tNonZero = tNonZero | (t[i] & 255); }
+            if (tNonZero == 0) { continue; }
+
+            int total = 97 + msgLen;
+            byte[] outb = new byte[total];
+            outb[0] = 4;
+            EcField256.ToBytesBE(c1x, outb, 1);
+            EcField256.ToBytesBE(c1y, outb, 33);
+
+            byte[] c3in = new byte[64 + msgLen];
+            EcField256.ToBytesBE(kpx, c3in, 0);
+            Buffer.BlockCopy(plaintext, 0, c3in, 32, msgLen);
+            EcField256.ToBytesBE(kpy, c3in, 32 + msgLen);
+            Sm3.HashInto(c3in, 0, 64 + msgLen, outb, 65);
+            Buffer.Fill(c3in, 0, 64 + msgLen, 0);
+
+            for (int i = 0; i < msgLen; i = i + 1) {
+                outb[97 + i] = (byte)((plaintext[i] & 255) ^ (t[i] & 255));
+            }
+            Buffer.Fill(t, 0, msgLen, 0);
+            return outb;
+        }
+        return null;
+    }
+
+    // 标准 GM/T 0003.4 C1C3C2 解密（支持 C1 为 65B `0x04||X1||Y1`；认证失败清零缓冲并返回 null）。
+    public static byte[] Decrypt(byte[] privateKey, byte[] ciphertext) {
+        BigInt d;
+        if (!TryParsePrivateKeyScalar(privateKey, out d)) { return null; }
+        if (ciphertext == null || ciphertext.Length <= 97 || (ciphertext[0] & 255) != 4) {
+            return null;
+        }
+        int msgLen = ciphertext.Length - 97;
+        long[] x1 = new long[8];
+        long[] y1 = new long[8];
+        EcField256.FromBytesBE(ciphertext, 1, x1);
+        EcField256.FromBytesBE(ciphertext, 33, y1);
+        if (!EcField256.IsOnCurve(EcField256.CurveSm2, x1, y1)) { return null; }
+
+        long[] dl = new long[8];
+        Sm2.scalarToLimbs(d, dl);
+        long[] kpx = new long[8];
+        long[] kpy = new long[8];
+        if (!EcField256.ScalarMulAffine(EcField256.CurveSm2, dl, x1, y1, kpx, kpy)) { return null; }
+
+        byte[] z = new byte[64];
+        EcField256.ToBytesBE(kpx, z, 0);
+        EcField256.ToBytesBE(kpy, z, 32);
+        byte[] t = Sm3.Kdf(z, 0, 64, msgLen);
+        Buffer.Fill(z, 0, 64, 0);
+        if (t == null) { return null; }
+
+        int tNonZero = 0;
+        byte[] m = new byte[msgLen];
+        for (int i = 0; i < msgLen; i = i + 1) {
+            int tb = t[i] & 255;
+            tNonZero = tNonZero | tb;
+            m[i] = (byte)((ciphertext[97 + i] & 255) ^ tb);
+        }
+        Buffer.Fill(t, 0, msgLen, 0);
+        if (tNonZero == 0) {
+            Buffer.Fill(m, 0, msgLen, 0);
+            return null;
+        }
+
+        byte[] c3in = new byte[64 + msgLen];
+        EcField256.ToBytesBE(kpx, c3in, 0);
+        Buffer.BlockCopy(m, 0, c3in, 32, msgLen);
+        EcField256.ToBytesBE(kpy, c3in, 32 + msgLen);
+        byte[] c3 = new byte[32];
+        Sm3.HashInto(c3in, 0, 64 + msgLen, c3, 0);
+        Buffer.Fill(c3in, 0, 64 + msgLen, 0);
+
+        int diff = 0;
+        for (int i = 0; i < 32; i = i + 1) {
+            diff = diff | ((c3[i] & 255) ^ (ciphertext[65 + i] & 255));
+        }
+        if (diff != 0) {
+            Buffer.Fill(m, 0, msgLen, 0);
+            return null;
+        }
+        return m;
+    }
+
+    // C1C3C2 <-> C1C2C3 密文编排双向转换（兼容早期旧版国密规范与部分 Java/硬件密码卡）。
+    public static byte[] ConvertC1C3C2ToC1C2C3(byte[] c1c3c2) {
+        if (c1c3c2 == null || c1c3c2.Length <= 97 || (c1c3c2[0] & 255) != 4) { return null; }
+        long[] x1 = new long[8];
+        long[] y1 = new long[8];
+        EcField256.FromBytesBE(c1c3c2, 1, x1);
+        EcField256.FromBytesBE(c1c3c2, 33, y1);
+        if (!EcField256.IsOnCurve(EcField256.CurveSm2, x1, y1)) { return null; }
+
+        int msgLen = c1c3c2.Length - 97;
+        byte[] outb = new byte[c1c3c2.Length];
+        Buffer.BlockCopy(c1c3c2, 0, outb, 0, 65);
+        Buffer.BlockCopy(c1c3c2, 97, outb, 65, msgLen);
+        Buffer.BlockCopy(c1c3c2, 65, outb, 65 + msgLen, 32);
+        return outb;
+    }
+
+    public static byte[] ConvertC1C2C3ToC1C3C2(byte[] c1c2c3) {
+        if (c1c2c3 == null || c1c2c3.Length <= 97 || (c1c2c3[0] & 255) != 4) { return null; }
+        long[] x1 = new long[8];
+        long[] y1 = new long[8];
+        EcField256.FromBytesBE(c1c2c3, 1, x1);
+        EcField256.FromBytesBE(c1c2c3, 33, y1);
+        if (!EcField256.IsOnCurve(EcField256.CurveSm2, x1, y1)) { return null; }
+
+        int msgLen = c1c2c3.Length - 97;
+        byte[] outb = new byte[c1c2c3.Length];
+        Buffer.BlockCopy(c1c2c3, 0, outb, 0, 65);
+        Buffer.BlockCopy(c1c2c3, 65 + msgLen, outb, 65, 32);
+        Buffer.BlockCopy(c1c2c3, 65, outb, 97, msgLen);
+        return outb;
+    }
+
+    public static byte[] EncryptC1C2C3(byte[] publicKey, byte[] plaintext) {
+        byte[] c1c3c2 = Encrypt(publicKey, plaintext);
+        return c1c3c2 != null ? ConvertC1C3C2ToC1C2C3(c1c3c2) : null;
+    }
+
+    public static byte[] DecryptC1C2C3(byte[] privateKey, byte[] ciphertextC1C2C3) {
+        byte[] c1c3c2 = ConvertC1C2C3ToC1C3C2(ciphertextC1C2C3);
+        return c1c3c2 != null ? Decrypt(privateKey, c1c3c2) : null;
+    }
+
+    // ===== GM/T 0003.3 / GB/T 32918.3 SM2 认证密钥协商协议 =====
+
+    // 计算 x_bar = 2^127 + (x & (2^127 - 1))（w = 127）。
+    private static BigInt ComputeXBar127(long[] xLimbs) {
+        byte[] xb = new byte[32];
+        EcField256.ToBytesBE(xLimbs, xb, 0);
+        for (int i = 0; i < 16; i = i + 1) { xb[i] = 0; }
+        xb[16] = (byte)((xb[16] & 127) | 128);
+        return BigInt.FromBytesBE(xb, 16, 16);
+    }
+
+    public static Sm2KeyExchangeResult KeyExchange(
+        bool isInitiator,
+        int keyLen,
+        byte[] selfStaticPriv,
+        byte[] selfStaticPub,
+        byte[] selfEphPriv,
+        byte[] selfEphPub,
+        byte[] peerStaticPub,
+        byte[] peerEphPub,
+        string selfUserId,
+        string peerUserId) {
+
+        Sm2KeyExchangeResult res = new Sm2KeyExchangeResult();
+        if (keyLen <= 0 || keyLen > 65536) { return res; }
+
+        BigInt dSelf;
+        BigInt rSelf;
+        if (!TryParsePrivateKeyScalar(selfStaticPriv, out dSelf)) { return res; }
+        if (!TryParsePrivateKeyScalar(selfEphPriv, out rSelf)) { return res; }
+
+        long[] selfPx = new long[8]; long[] selfPy = new long[8];
+        long[] selfRx = new long[8]; long[] selfRy = new long[8];
+        long[] peerPx = new long[8]; long[] peerPy = new long[8];
+        long[] peerRx = new long[8]; long[] peerRy = new long[8];
+
+        if (!TryParsePublicKeyLimbs(selfStaticPub, selfPx, selfPy)) { return res; }
+        if (!TryParsePublicKeyLimbs(selfEphPub, selfRx, selfRy)) { return res; }
+        if (!TryParsePublicKeyLimbs(peerStaticPub, peerPx, peerPy)) { return res; }
+        if (!TryParsePublicKeyLimbs(peerEphPub, peerRx, peerRy)) { return res; }
+
+        string uidSelf = selfUserId != null ? selfUserId : DefaultUserId;
+        string uidPeer = peerUserId != null ? peerUserId : DefaultUserId;
+
+        byte[] za;
+        byte[] zb;
+        long[] x1L; long[] y1L;
+        long[] x2L; long[] y2L;
+        if (isInitiator) {
+            za = ComputeZa(uidSelf, selfStaticPub);
+            zb = ComputeZa(uidPeer, peerStaticPub);
+            x1L = selfRx; y1L = selfRy;
+            x2L = peerRx; y2L = peerRy;
+        } else {
+            za = ComputeZa(uidPeer, peerStaticPub);
+            zb = ComputeZa(uidSelf, selfStaticPub);
+            x1L = peerRx; y1L = peerRy;
+            x2L = selfRx; y2L = selfRy;
+        }
+        if (za == null || zb == null) { return res; }
+
+        BigInt xSelfBar = ComputeXBar127(selfRx);
+        BigInt xPeerBar = ComputeXBar127(peerRx);
+
+        // t = (d_self + x_self_bar * r_self) mod n
+        BigInt tSelf = Sm2.nmod(BigInt.Add(dSelf, Sm2.nmul(xSelfBar, rSelf)));
+        if (tSelf.IsZero()) { return res; }
+
+        // [x_peer_bar] * R_peer
+        long[] xPeerLimbs = new long[8];
+        Sm2.scalarToLimbs(xPeerBar, xPeerLimbs);
+        long[] mulRx = new long[8];
+        long[] mulRy = new long[8];
+        if (!EcField256.ScalarMulAffine(EcField256.CurveSm2, xPeerLimbs, peerRx, peerRy, mulRx, mulRy)) {
+            return res;
+        }
+
+        // Q = P_peer + [x_peer_bar] * R_peer
+        long[] qx = new long[8];
+        long[] qy = new long[8];
+        if (!EcField256.AddAffinePoints(EcField256.CurveSm2, peerPx, peerPy, mulRx, mulRy, qx, qy)) {
+            return res;
+        }
+
+        // U = (xU, yU) = [h * t_self] * Q (SM2 余因子 h = 1)
+        long[] tLimbs = new long[8];
+        Sm2.scalarToLimbs(tSelf, tLimbs);
+        long[] ux = new long[8];
+        long[] uy = new long[8];
+        if (!EcField256.ScalarMulAffine(EcField256.CurveSm2, tLimbs, qx, qy, ux, uy)) {
+            return res;
+        }
+
+        // K = KDF(xU || yU || ZA || ZB, keyLen)
+        byte[] kdfIn = new byte[128];
+        EcField256.ToBytesBE(ux, kdfIn, 0);
+        EcField256.ToBytesBE(uy, kdfIn, 32);
+        Buffer.BlockCopy(za, 0, kdfIn, 64, 32);
+        Buffer.BlockCopy(zb, 0, kdfIn, 96, 32);
+        byte[] sharedKey = Sm3.Kdf(kdfIn, 0, 128, keyLen);
+        Buffer.Fill(kdfIn, 0, 128, 0);
+        if (sharedKey == null) { return res; }
+
+        // H_inner = SM3(xU || ZA || ZB || x1 || y1 || x2 || y2)
+        byte[] innerIn = new byte[224];
+        EcField256.ToBytesBE(ux, innerIn, 0);
+        Buffer.BlockCopy(za, 0, innerIn, 32, 32);
+        Buffer.BlockCopy(zb, 0, innerIn, 64, 32);
+        EcField256.ToBytesBE(x1L, innerIn, 96);
+        EcField256.ToBytesBE(y1L, innerIn, 128);
+        EcField256.ToBytesBE(x2L, innerIn, 160);
+        EcField256.ToBytesBE(y2L, innerIn, 192);
+        byte[] hInner = new byte[32];
+        Sm3.HashInto(innerIn, 0, 224, hInner, 0);
+        Buffer.Fill(innerIn, 0, 224, 0);
+
+        // S1(SB) = SM3(0x02 || yU || H_inner), S2(SA) = SM3(0x03 || yU || H_inner)
+        byte[] tagIn = new byte[65];
+        EcField256.ToBytesBE(uy, tagIn, 1);
+        Buffer.BlockCopy(hInner, 0, tagIn, 33, 32);
+        Buffer.Fill(hInner, 0, 32, 0);
+
+        byte[] s1 = new byte[32];
+        tagIn[0] = 2;
+        Sm3.HashInto(tagIn, 0, 65, s1, 0);
+
+        byte[] s2 = new byte[32];
+        tagIn[0] = 3;
+        Sm3.HashInto(tagIn, 0, 65, s2, 0);
+        Buffer.Fill(tagIn, 0, 65, 0);
+
+        res.Success = true;
+        res.SharedKey = sharedKey;
+        res.S1 = s1;
+        res.S2 = s2;
+        return res;
+    }
+
+    public static Sm2KeyExchangeResult KeyExchange(
+        bool isInitiator,
+        int keyLen,
+        byte[] selfStaticPriv,
+        byte[] selfStaticPub,
+        byte[] selfEphPriv,
+        byte[] selfEphPub,
+        byte[] peerStaticPub,
+        byte[] peerEphPub) {
+        return KeyExchange(isInitiator, keyLen, selfStaticPriv, selfStaticPub, selfEphPriv, selfEphPub, peerStaticPub, peerEphPub, DefaultUserId, DefaultUserId);
+    }
+}

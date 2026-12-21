@@ -1,0 +1,22 @@
+using System;
+
+namespace Zan.Security.Cryptography;
+
+// SM2 密钥协商结果（GB/T 32918.3 / GM/T 0003.3）：
+// - Success:   双方临时公钥与静态公钥全部通过曲线点验证且共享点非无穷远时为 true
+// - SharedKey: KDF 派生出的指定长度共享会话密钥
+// - S1:        响应方发往发起方的可选密钥确认杂凑值 SB = SM3(0x02 || yU || SM3(xU || ZA || ZB || x1 || y1 || x2 || y2))
+// - S2:        发起方发往响应方的可选密钥确认杂凑值 SA = SM3(0x03 || yU || SM3(xU || ZA || ZB || x1 || y1 || x2 || y2))
+public class Sm2KeyExchangeResult {
+    public bool Success;
+    public byte[] SharedKey;
+    public byte[] S1;
+    public byte[] S2;
+
+    public Sm2KeyExchangeResult() {
+        this.Success = false;
+        this.SharedKey = null;
+        this.S1 = null;
+        this.S2 = null;
+    }
+}

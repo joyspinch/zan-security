@@ -1,0 +1,31 @@
+using System;
+
+namespace Zan.Security.Cryptography;
+
+// SM2 密钥对（GB/T 32918.1 / GM/T 0009）：
+// - PrivateKey: 32 字节大端私钥标量 d ∈ [1, n-2]
+// - PublicKey:  65 字节未压缩公钥 0x04 || X(32B) || Y(32B)
+// - CompressedPublicKey: 33 字节压缩公钥 (0x02/0x03) || X(32B)
+public class Sm2KeyPair {
+    public byte[] PrivateKey;
+    public byte[] PublicKey;
+    public byte[] CompressedPublicKey;
+
+    public Sm2KeyPair(byte[] privateKey, byte[] publicKey, byte[] compressedPublicKey) {
+        this.PrivateKey = privateKey;
+        this.PublicKey = publicKey;
+        this.CompressedPublicKey = compressedPublicKey;
+    }
+
+    public string PrivateKeyHex() {
+        return this.PrivateKey != null ? Hex.Encode(this.PrivateKey) : "";
+    }
+
+    public string PublicKeyHex() {
+        return this.PublicKey != null ? Hex.Encode(this.PublicKey) : "";
+    }
+
+    public string CompressedPublicKeyHex() {
+        return this.CompressedPublicKey != null ? Hex.Encode(this.CompressedPublicKey) : "";
+    }
+}

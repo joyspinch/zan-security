@@ -2,53 +2,77 @@ using System;
 
 namespace Zan.Security.Cryptography;
 
-// SM2 公钥密码（GB/T 32918 / GM/T 0003），基于标准 256 位素数曲线。
-// 内部域与点运算委托 EcField256（8x32-bit 定长 Limb + SM2 Solinas 快速约简 +
-// 4-bit 2-Comb G 表 + 4-bit 窗口 / Shamir 双标量乘）。提供密钥派生（d*G）、
-// SM2 数字签名（用 ZA 用户哈希签名/验签）以及 C1C3C2 形式的 SM2 公钥加密。
-// 安全注意：Sign 的秘密数 k 必须不可预测——生产调用方应传 zero() 让内部以 CSPRNG 选取。
-public class Sm2 {
+// SM2 公钥密码（GB/T 32918 / GM/T 0003 / GM/T 0009），基于标准 256 位素数曲线。
+// 内部域与点运算委托 EcField256（零堆分配 EcScratch 线程槽缓冲池 + SM2 Solinas 快速约简 +
+// 4-bit 2-Comb G 表 + 4-bit 窗口 / Shamir 双标量乘）。
+// 工业级 byte[] 标准封装（密钥对生成、公钥压缩/解压、ZA 摘要、ASN.1 DER 签名、C1C3C2/C1C2C3 与密钥协商）详见 Sm2.Standard.zan。
+public partial class Sm2 {
 
     static string NHEX = "FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFF7203DF6B21C6052B53BBF40939D54123";
 
-    static BigInt N;
+    internal static BigInt N;
+    internal static BigInt NMinus1;
+    internal static BigInt NMinus2;
     static bool ready = false;
     static object initLock = new object();
 
     private static BigInt hb(string h) { return BigInt.FromBytesBE(Hex.Decode(h), h.Length / 2); }
 
-    private static void init() {
+    internal static void init() {
         if (ready) { return; }
         lock (Sm2.initLock) {
             if (ready) { return; }
             N = hb(NHEX);
+            NMinus1 = BigInt.Sub(N, BigInt.One());
+            NMinus2 = BigInt.Sub(NMinus1, BigInt.One());
             EcField256.GetCurve(EcField256.CurveSm2);
             ready = true;
         }
     }
 
-    // 标量运算，模 N
-    private static BigInt nmod(BigInt x) { return BigInt.Mod(x, N); }
-    private static BigInt nsub(BigInt x, BigInt y) { return BigInt.Mod(BigInt.Add(x, BigInt.Sub(N, BigInt.Mod(y, N))), N); }
-    private static BigInt nmul(BigInt x, BigInt y) { return BigInt.Mod(BigInt.Mul(x, y), N); }
-    private static BigInt ninv(BigInt x) { return BigInt.ModInverse(x, N); }
+    internal static BigInt nmod(BigInt x) { return BigInt.Mod(x, N); }
+    internal static BigInt nsub(BigInt x, BigInt y) { return BigInt.Mod(BigInt.Add(x, BigInt.Sub(N, BigInt.Mod(y, N))), N); }
+    internal static BigInt nmul(BigInt x, BigInt y) { return BigInt.Mod(BigInt.Mul(x, y), N); }
+    internal static BigInt ninv(BigInt x) { return BigInt.ModInverse(x, N); }
 
-    // 构造仿射点列表 [x, y, z]（保持与既有返回格式兼容）
     private static List<BigInt> pt(BigInt x, BigInt y, BigInt z) {
-        List<BigInt> r = new List<BigInt>();
+        List<BigInt> r = new List<BigInt>(3);
         r.Add(x); r.Add(y); r.Add(z);
         return r;
     }
 
-    private static void scalarToLimbs(BigInt k, long[] dst) {
+    internal static void scalarToLimbs(BigInt k, long[] dst) {
         BigInt kr = BigInt.Cmp(k, N) >= 0 ? nmod(k) : k;
         EcField256.FromBigInt(kr, dst);
+    }
+
+    // 生成均匀落在 [1, upperInclusive] 内的安全随机标量（拒绝采样消除模偏差）。
+    internal static BigInt RandomScalarInRange(BigInt upperInclusive) {
+        byte[] rb = new byte[32];
+        for (int attempt = 0; attempt < 64; attempt = attempt + 1) {
+            if (RandomNumberGenerator.Fill(rb, 32) < 32) {
+                Buffer.Fill(rb, 0, 32, 0);
+                return null;
+            }
+            BigInt v = BigInt.FromBytesBE(rb, 0, 32);
+            if (!v.IsZero() && BigInt.Cmp(v, upperInclusive) <= 0) {
+                Buffer.Fill(rb, 0, 32, 0);
+                return v;
+            }
+        }
+        if (RandomNumberGenerator.Fill(rb, 32) < 32) {
+            Buffer.Fill(rb, 0, 32, 0);
+            return null;
+        }
+        BigInt fallback = BigInt.Add(BigInt.Mod(BigInt.FromBytesBE(rb, 0, 32), upperInclusive), BigInt.One());
+        Buffer.Fill(rb, 0, 32, 0);
+        return fallback;
     }
 
     // 从私钥标量派生公钥点（d*G）。
     // 返回仿射坐标 [x, y, 1]，各 32 字节 BigInt。
     public static List<BigInt> PublicKey(BigInt d) {
-        init();
+        Sm2.init();
         long[] dl = new long[8];
         scalarToLimbs(d, dl);
         long[] ox = new long[8];
@@ -59,37 +83,25 @@ public class Sm2 {
         return pt(EcField256.ToBigInt(ox), EcField256.ToBigInt(oy), BigInt.One());
     }
 
-    // 把 v 的大端 32 字节写入 dst 的 off 处（Zan string 按字节写入）。
     private static void writeBE32(string dst, int off, BigInt v) {
         byte[] b = v.ToBytesBE(32);
         Buffer.CopyBytesToString(b, 0, dst, off, 32);
     }
 
-    // SM2 签名。e 为 ZA||M 摘要；k 为每次签名使用的秘密数，
-    // 取值 [1, n-1]。将 r 写入 outSig[0..31]，s 写入 outSig[32..63]。
-    public static void Sign(BigInt e, BigInt d, BigInt k, string outSig) {
-        init();
-        if (outSig == null || outSig.Length < 64) { return; }
-        if (e == null || d == null || k == null) {
-            writeBE32(outSig, 0, BigInt.Zero());
-            writeBE32(outSig, 32, BigInt.Zero());
-            return;
+    // SM2 签名核心（输出 64 字节 r||s 到 byte[]）。
+    internal static bool SignDigestBytes(BigInt e, BigInt d, BigInt k, byte[] outSig64) {
+        Sm2.init();
+        if (outSig64 == null || outSig64.Length < 64 || e == null || d == null) { return false; }
+        if (BigInt.Cmp(d, BigInt.One()) < 0 || BigInt.Cmp(d, NMinus1) >= 0) {
+            Buffer.Fill(outSig64, 0, 64, 0);
+            return false;
         }
-        // GB/T 32918.2 要求私钥 d ∈ [1, n-2]（d == n-1 会导致 1+d ≡ 0 mod n）
-        BigInt nMinus1 = BigInt.Sub(N, BigInt.One());
-        if (BigInt.Cmp(d, BigInt.One()) < 0 || BigInt.Cmp(d, nMinus1) >= 0) {
-            writeBE32(outSig, 0, BigInt.Zero());
-            writeBE32(outSig, 32, BigInt.Zero());
-            return;
-        }
-        if (k.IsZero()) {
-            byte[] rb = RandomNumberGenerator.GetBytes(32);
-            if (rb == null) {
-                writeBE32(outSig, 0, BigInt.Zero());
-                writeBE32(outSig, 32, BigInt.Zero());
-                return;
+        if (k == null || k.IsZero()) {
+            k = RandomScalarInRange(NMinus1);
+            if (k == null) {
+                Buffer.Fill(outSig64, 0, 64, 0);
+                return false;
             }
-            k = BigInt.Add(BigInt.Mod(BigInt.FromBytesBE(rb, 32), nMinus1), BigInt.One());
         }
         BigInt inv1d = ninv(nmod(BigInt.Add(BigInt.One(), d)));
         long[] kl = new long[8];
@@ -101,12 +113,14 @@ public class Sm2 {
             if (EcField256.ScalarMulG(EcField256.CurveSm2, kl, px, py)) {
                 BigInt r = nmod(BigInt.Add(e, EcField256.ToBigInt(px)));
                 BigInt rk = nmod(BigInt.Add(r, k));
-                if (!(r.IsZero()) && !(rk.IsZero())) {
+                if (!r.IsZero() && !rk.IsZero()) {
                     BigInt s = nmul(inv1d, nsub(k, nmul(r, d)));
-                    if (!(s.IsZero())) {
-                        writeBE32(outSig, 0, r);
-                        writeBE32(outSig, 32, s);
-                        return;
+                    if (!s.IsZero()) {
+                        byte[] rb = r.ToBytesBE(32);
+                        byte[] sb = s.ToBytesBE(32);
+                        Buffer.BlockCopy(rb, 0, outSig64, 0, 32);
+                        Buffer.BlockCopy(sb, 0, outSig64, 32, 32);
+                        return true;
                     }
                 }
             }
@@ -114,25 +128,37 @@ public class Sm2 {
             if (k.IsZero()) { k = BigInt.One(); }
             tries = tries + 1;
         }
-        writeBE32(outSig, 0, BigInt.Zero());
-        writeBE32(outSig, 32, BigInt.Zero());
+        Buffer.Fill(outSig64, 0, 64, 0);
+        return false;
     }
 
-    // 用公钥 (px,py) 校验摘要 e 上的 SM2 签名 (r,s)。有效时返回 true。
-    public static bool Verify(BigInt e, BigInt px, BigInt py, BigInt r, BigInt s) {
-        init();
+    // SM2 签名。e 为 ZA||M 摘要；k 为每次签名使用的秘密数，
+    // 取值 [1, n-1]（传 Zero() 时由内部 CSPRNG 安全生成）。将 r 写入 outSig[0..31]，s 写入 outSig[32..63]。
+    public static void Sign(BigInt e, BigInt d, BigInt k, string outSig) {
+        Sm2.init();
+        if (outSig == null || outSig.Length < 64) { return; }
+        if (e == null || d == null || k == null) {
+            writeBE32(outSig, 0, BigInt.Zero());
+            writeBE32(outSig, 32, BigInt.Zero());
+            return;
+        }
+        byte[] sig64 = new byte[64];
+        if (!SignDigestBytes(e, d, k, sig64)) {
+            writeBE32(outSig, 0, BigInt.Zero());
+            writeBE32(outSig, 32, BigInt.Zero());
+            return;
+        }
+        Buffer.CopyBytesToString(sig64, 0, outSig, 0, 64);
+    }
+
+    // 用公钥 (qx, qy) 校验摘要 e 上的 SM2 签名 (r, s)（8-limb 直接入参，免重复转换）。
+    internal static bool VerifyLimbs(BigInt e, long[] qx, long[] qy, BigInt r, BigInt s) {
+        Sm2.init();
+        if (e == null || r == null || s == null) { return false; }
         if (BigInt.Cmp(r, BigInt.One()) < 0 || BigInt.Cmp(r, N) >= 0) { return false; }
         if (BigInt.Cmp(s, BigInt.One()) < 0 || BigInt.Cmp(s, N) >= 0) { return false; }
         BigInt t = nmod(BigInt.Add(r, s));
         if (t.IsZero()) { return false; }
-
-        EcCurveData cd = EcField256.GetCurve(EcField256.CurveSm2);
-        long[] qx = new long[8];
-        long[] qy = new long[8];
-        EcField256.FromBigInt(px, qx);
-        EcField256.FromBigInt(py, qy);
-        if (EcField256.Cmp(qx, cd.P) >= 0 || EcField256.Cmp(qy, cd.P) >= 0) { return false; }
-        if (!EcField256.IsOnCurve(EcField256.CurveSm2, qx, qy)) { return false; }
 
         long[] sl = new long[8];
         long[] tl = new long[8];
@@ -147,30 +173,24 @@ public class Sm2 {
         return BigInt.Cmp(R, r) == 0;
     }
 
-    // GB/T 32918.4 中的 KDF（复用单块输入缓冲，避免每 32 字节重复分配与拷贝 z）
-    private static byte[] kdf(string z, int zLen, int klen) {
-        byte[] outb = new byte[klen];
-        if (klen <= 0) { return outb; }
-        byte[] buf = new byte[zLen + 4];
-        if (zLen > 0) { Buffer.CopyString(z, 0, buf, 0, zLen); }
-        int ct = 1; int pos = 0;
-        while (pos < klen) {
-            buf[zLen] = (byte)((ct >> 24) & 255); buf[zLen + 1] = (byte)((ct >> 16) & 255);
-            buf[zLen + 2] = (byte)((ct >> 8) & 255); buf[zLen + 3] = (byte)(ct & 255);
-            byte[] h = Sm3.Hash(buf, zLen + 4);
-            int take = klen - pos;
-            if (take > 32) { take = 32; }
-            Buffer.BlockCopy(h, 0, outb, pos, take);
-            pos = pos + take;
-            ct = ct + 1;
-        }
-        return outb;
+    // 用公钥 (px,py) 校验摘要 e 上的 SM2 签名 (r,s)。有效时返回 true。
+    public static bool Verify(BigInt e, BigInt px, BigInt py, BigInt r, BigInt s) {
+        Sm2.init();
+        if (e == null || px == null || py == null || r == null || s == null) { return false; }
+        EcCurveData cd = EcField256.GetCurve(EcField256.CurveSm2);
+        long[] qx = new long[8];
+        long[] qy = new long[8];
+        EcField256.FromBigInt(px, qx);
+        EcField256.FromBigInt(py, qy);
+        if (EcField256.Cmp(qx, cd.P) >= 0 || EcField256.Cmp(qy, cd.P) >= 0) { return false; }
+        if (!EcField256.IsOnCurve(EcField256.CurveSm2, qx, qy)) { return false; }
+        return VerifyLimbs(e, qx, qy, r, s);
     }
 
     // SM2 公钥加密（C1C3C2，C1 带 0x04 前缀）。
     // k 为每条消息的秘密数。outLen[0] 接收密文长度。
     public static byte[] Encrypt(string msg, int msgLen, BigInt px, BigInt py, BigInt k, List<int> outLen) {
-        init();
+        Sm2.init();
         if (outLen == null || outLen.Count == 0) { return null; }
         outLen[0] = -1;
         if (px == null || py == null || k == null) { return null; }
@@ -182,7 +202,7 @@ public class Sm2 {
         long[] qx = new long[8]; long[] qy = new long[8];
         EcField256.FromBigInt(px, qx);
         EcField256.FromBigInt(py, qy);
-        if (EcField256.Cmp(qx, cd.P) >= 0 || EcField256.Cmp(qy, cd.P) >= 0) { return null; }
+        if (EcField256.Cmp(qx, cd.P) >= 0 || EcField256.Cmp(qy, cd.P) >= 0) { return false ? null : null; }
         if (!EcField256.IsOnCurve(EcField256.CurveSm2, qx, qy)) { return null; }
 
         long[] kl = new long[8];
@@ -197,29 +217,31 @@ public class Sm2 {
         byte[] z = new byte[64];
         EcField256.ToBytesBE(kpx, z, 0);
         EcField256.ToBytesBE(kpy, z, 32);
-        byte[] t = kdf(z, 64, msgLen);
+        byte[] t = Sm3.Kdf(z, 0, 64, msgLen);
+        Buffer.Fill(z, 0, 64, 0);
+        if (t == null) { return null; }
         int tNonZero = 0;
         for (int i = 0; i < msgLen; i = i + 1) { tNonZero = tNonZero | (t[i] & 255); }
         if (tNonZero == 0) { return null; }
 
-        int total = 1 + 64 + 32 + msgLen;
+        int total = 97 + msgLen;
         byte[] outb = new byte[total];
         outb[0] = 4;
         EcField256.ToBytesBE(c1x, outb, 1);
         EcField256.ToBytesBE(c1y, outb, 33);
 
-        // C3 = SM3(x2 || M || y2)
+        // C3 = SM3(x2 || M || y2)，直接通过 HashInto 原地写入 outb[65..97)
         byte[] c3in = new byte[64 + msgLen];
         EcField256.ToBytesBE(kpx, c3in, 0);
-        if (msgLen > 0) { Buffer.CopyString(msg, 0, c3in, 32, msgLen); }
+        Buffer.CopyString(msg, 0, c3in, 32, msgLen);
         EcField256.ToBytesBE(kpy, c3in, 32 + msgLen);
-        byte[] c3 = Sm3.Hash(c3in, 64 + msgLen);
-        Buffer.BlockCopy(c3, 0, outb, 65, 32);
+        Sm3.HashInto(c3in, 0, 64 + msgLen, outb, 65);
+        Buffer.Fill(c3in, 0, 64 + msgLen, 0);
 
-        // C2 = M xor t
         for (int i = 0; i < msgLen; i = i + 1) {
             outb[97 + i] = (byte)((msg[i] & 255) ^ (t[i] & 255));
         }
+        Buffer.Fill(t, 0, msgLen, 0);
         outLen[0] = total;
         return outb;
     }
@@ -227,9 +249,13 @@ public class Sm2 {
     // 对 C1C3C2 密文（C1 带 0x04 前缀）进行 SM2 解密。严格校验 C1 落在曲线上、
     // KDF 输出非全零与 C3 摘要匹配；校验失败时清零明文缓冲、置 outLen[0] = -1 并返回 null。
     public static byte[] Decrypt(string cph, int cphLen, BigInt d, List<int> outLen) {
-        init();
+        Sm2.init();
         if (outLen == null || outLen.Count == 0) { return null; }
-        if (cph == null || cphLen <= 97 || cphLen > cph.Length || (cph[0] & 255) != 4) {
+        if (cph == null || d == null || cphLen <= 97 || cphLen > cph.Length || (cph[0] & 255) != 4) {
+            outLen[0] = -1;
+            return null;
+        }
+        if (BigInt.Cmp(d, BigInt.One()) < 0 || BigInt.Cmp(d, NMinus1) >= 0) {
             outLen[0] = -1;
             return null;
         }
@@ -239,7 +265,6 @@ public class Sm2 {
         EcField256.FromStringBE(cph, 1, x1);
         EcField256.FromStringBE(cph, 33, y1);
 
-        // GB/T 32918.4 步骤 B1：验证 C1 ∈ E(Fp)（y1² ≡ x1³ + A*x1 + B (mod P)），防无效曲线攻击
         if (!EcField256.IsOnCurve(EcField256.CurveSm2, x1, y1)) {
             outLen[0] = -1;
             return null;
@@ -257,7 +282,12 @@ public class Sm2 {
         byte[] z = new byte[64];
         EcField256.ToBytesBE(kpx, z, 0);
         EcField256.ToBytesBE(kpy, z, 32);
-        byte[] t = kdf(z, 64, msgLen);
+        byte[] t = Sm3.Kdf(z, 0, 64, msgLen);
+        Buffer.Fill(z, 0, 64, 0);
+        if (t == null) {
+            outLen[0] = -1;
+            return null;
+        }
 
         int tNonZero = 0;
         byte[] m = new byte[msgLen];
@@ -266,18 +296,21 @@ public class Sm2 {
             tNonZero = tNonZero | tb;
             m[i] = (byte)((cph[97 + i] & 255) ^ tb);
         }
+        Buffer.Fill(t, 0, msgLen, 0);
         if (tNonZero == 0) {
             Buffer.Fill(m, 0, msgLen, 0);
             outLen[0] = -1;
             return null;
         }
 
-        // 校验 C3
         byte[] c3in = new byte[64 + msgLen];
         EcField256.ToBytesBE(kpx, c3in, 0);
-        if (msgLen > 0) { Buffer.BlockCopy(m, 0, c3in, 32, msgLen); }
+        Buffer.BlockCopy(m, 0, c3in, 32, msgLen);
         EcField256.ToBytesBE(kpy, c3in, 32 + msgLen);
-        byte[] c3 = Sm3.Hash(c3in, 64 + msgLen);
+        byte[] c3 = new byte[32];
+        Sm3.HashInto(c3in, 0, 64 + msgLen, c3, 0);
+        Buffer.Fill(c3in, 0, 64 + msgLen, 0);
+
         int diff = 0;
         for (int i = 0; i < 32; i = i + 1) {
             diff = diff | ((c3[i] & 255) ^ (cph[65 + i] & 255));

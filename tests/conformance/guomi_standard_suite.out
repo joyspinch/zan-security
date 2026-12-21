@@ -1,0 +1,31 @@
+ok sm3 abc kat
+ok sm3 64B kat
+ok sm3 streaming & hashinto parity
+ok sm3 instance reuse after Final
+ok hmac-sm3 long-key rfc2104 parity
+ok sm3 kdf multi-block parity
+ok sm4 single block byte[] kat
+ok sm4 8-block parallel ecb pkcs7 roundtrip
+ok sm4 cbc byte[] pkcs7 roundtrip
+ok sm4 cbc bad padding rejected
+ok sm4 8-block parallel ctr roundtrip
+ok sm4-gcm rfc8998 appendix a.1 kat
+ok sm4-gcm rfc8998 decrypt
+ok sm4-gcm combined 311B roundtrip
+ok sm4-gcm 16B iv roundtrip
+ok sm4-gcm ciphertext tamper rejected
+ok sm4-gcm aad tamper rejected
+ok sm4cipher session gcm roundtrip
+ok sm2 keygen shapes
+ok sm2 pubkey compress/decompress
+ok sm2 invalid curve point rejected
+ok sm2 sign raw & der
+ok sm2 verify raw with uncompressed pubkey
+ok sm2 verify der with compressed pubkey
+ok sm2 verify wrong userid rejected
+ok sm2 verify tampered message rejected
+ok sm2 c1c3c2 encrypt/decrypt
+ok sm2 c1c2c3 conversion & decrypt
+ok sm2 c3 tamper rejected
+ok sm2 keyexchange succeeded
+ok sm2 keyexchange shared key & s1/s2 match

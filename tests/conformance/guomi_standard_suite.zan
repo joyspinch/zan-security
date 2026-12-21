@@ -1,0 +1,218 @@
+using System;
+using Zan.Security.Cryptography;
+
+class Program {
+    static void Check(bool cond, string label) {
+        if (cond) {
+            Console.WriteLine("ok " + label);
+        } else {
+            Console.WriteLine("FAIL " + label);
+        }
+    }
+
+    static bool BytesEq(byte[] a, byte[] b) {
+        if (a == null || b == null || a.Length != b.Length) { return false; }
+        for (int i = 0; i < a.Length; i = i + 1) {
+            if ((a[i] & 255) != (b[i] & 255)) { return false; }
+        }
+        return true;
+    }
+
+    static void TestSm3() {
+        Check(Sm3.HashHex("abc") == "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0", "sm3 abc kat");
+        string abcd16 = "abcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcd";
+        Check(Sm3.HashHex(abcd16) == "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732", "sm3 64B kat");
+
+        byte[] msg = new byte[217];
+        for (int i = 0; i < 217; i = i + 1) { msg[i] = (byte)((i * 37 + 11) & 255); }
+        byte[] oneShot = Sm3.Hash(msg);
+        byte[] intoBuf = new byte[32];
+        bool intoOk = Sm3.HashInto(msg, 0, 217, intoBuf, 0);
+
+        Sm3 st = new Sm3();
+        st.Update(msg, 0, 1);
+        st.Update(msg, 1, 7);
+        st.Update(msg, 8, 63);
+        st.Update(msg, 71, 129);
+        st.Update(msg, 200, 17);
+        byte[] stream1 = st.Final();
+        st.Update("abc");
+        byte[] streamAbc = st.Final();
+
+        Check(intoOk && BytesEq(oneShot, intoBuf) && BytesEq(oneShot, stream1), "sm3 streaming & hashinto parity");
+        Check(Hex.Encode(streamAbc) == "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0", "sm3 instance reuse after Final");
+
+        // HMAC-SM3 验证（短密钥 + 100 字节长密钥对照 RFC 2104 手工定义）
+        byte[] longKey = new byte[100];
+        for (int i = 0; i < 100; i = i + 1) { longKey[i] = (byte)((i * 13 + 5) & 255); }
+        byte[] hk = Sm3.Hash(longKey);
+        byte[] ipad = new byte[64 + 217];
+        byte[] opad = new byte[64 + 32];
+        for (int i = 0; i < 64; i = i + 1) {
+            int kb = i < 32 ? (hk[i] & 255) : 0;
+            ipad[i] = (byte)(kb ^ 54);
+            opad[i] = (byte)(kb ^ 92);
+        }
+        Buffer.BlockCopy(msg, 0, ipad, 64, 217);
+        byte[] inner = Sm3.Hash(ipad);
+        Buffer.BlockCopy(inner, 0, opad, 64, 32);
+        byte[] refMac = Sm3.Hash(opad);
+
+        byte[] fastMac = Hmac.Sm3(longKey, msg);
+        byte[] intoMac = new byte[32];
+        bool macIntoOk = Hmac.Sm3Into(longKey, 0, 100, msg, 0, 217, intoMac, 0);
+        Check(macIntoOk && BytesEq(refMac, fastMac) && BytesEq(refMac, intoMac), "hmac-sm3 long-key rfc2104 parity");
+
+        // GM/T 0003.4 KDF 验证（70 字节跨 3 个分组）
+        byte[] kdfOut = Sm3.Kdf(msg, 70);
+        byte[] zc = new byte[221];
+        Buffer.BlockCopy(msg, 0, zc, 0, 217);
+        zc[220] = 1; byte[] b1 = Sm3.Hash(zc);
+        zc[220] = 2; byte[] b2 = Sm3.Hash(zc);
+        zc[220] = 3; byte[] b3 = Sm3.Hash(zc);
+        byte[] refKdf = new byte[70];
+        Buffer.BlockCopy(b1, 0, refKdf, 0, 32);
+        Buffer.BlockCopy(b2, 0, refKdf, 32, 32);
+        Buffer.BlockCopy(b3, 0, refKdf, 64, 6);
+        Check(BytesEq(kdfOut, refKdf), "sm3 kdf multi-block parity");
+    }
+
+    static void TestSm4() {
+        byte[] key = Hex.Decode("0123456789abcdeffedcba9876543210");
+        byte[] blk = Hex.Decode("0123456789abcdeffedcba9876543210");
+        byte[] c0 = Sm4.EncryptBlock(key, blk);
+        byte[] p0 = Sm4.DecryptBlock(key, c0);
+        Check(Hex.Encode(c0) == "681edf34d206965e86b3e94f536e4246" && BytesEq(p0, blk), "sm4 single block byte[] kat");
+
+        // 311 字节（跨 8 分组 x2 + 3 分组 + 7 字节尾块，覆盖 8 路并行位切片与尾部）
+        byte[] data311 = new byte[311];
+        for (int i = 0; i < 311; i = i + 1) { data311[i] = (byte)((i * 29 + 7) & 255); }
+        byte[] iv16 = Hex.Decode("000102030405060708090a0b0c0d0e0f");
+
+        byte[] ecbCt = Sm4.EncryptEcb(key, data311, true);
+        byte[] ecbPt = Sm4.DecryptEcb(key, ecbCt, true);
+        Check(ecbCt != null && ecbCt.Length == 320 && BytesEq(ecbPt, data311), "sm4 8-block parallel ecb pkcs7 roundtrip");
+
+        byte[] cbcCt = Sm4.EncryptCbc(key, iv16, data311, true);
+        byte[] cbcPt = Sm4.DecryptCbc(key, iv16, cbcCt, true);
+        Check(cbcCt != null && cbcCt.Length == 320 && BytesEq(cbcPt, data311), "sm4 cbc byte[] pkcs7 roundtrip");
+
+        byte[] badCbc = new byte[320];
+        if (cbcCt != null) { Buffer.BlockCopy(cbcCt, 0, badCbc, 0, 320); }
+        badCbc[319] = (byte)(badCbc[319] ^ 1);
+        Check(Sm4.DecryptCbc(key, iv16, badCbc, true) == null, "sm4 cbc bad padding rejected");
+
+        byte[] ctrCt = Sm4.CryptCtr(key, iv16, data311);
+        byte[] ctrPt = Sm4.CryptCtr(key, iv16, ctrCt);
+        Check(BytesEq(ctrPt, data311), "sm4 8-block parallel ctr roundtrip");
+
+        // RFC 8998 Appendix A.1 SM4-GCM 官方标准向量
+        byte[] gcmIv = Hex.Decode("00001234567800000000abcd");
+        byte[] gcmAad = Hex.Decode("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+        byte[] gcmPt = Hex.Decode("aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbccccccccccccccccddddddddddddddddeeeeeeeeeeeeeeeeffffffffffffffffeeeeeeeeeeeeeeeeaaaaaaaaaaaaaaaa");
+        string expCtHex = "17f399f08c67d5ee19d0dc9969c4bb7d5fd46fd3756489069157b282bb200735d82710ca5c22f0ccfa7cbf93d496ac15a56834cbcf98c397b4024a2691233b8d";
+        string expTagHex = "83de3541e4c2b58177e065a9bf7b62ec";
+
+        byte[] tagOut = new byte[16];
+        byte[] gcmCt = Sm4.EncryptGcm(key, gcmIv, gcmAad, gcmPt, tagOut);
+        Check(Hex.Encode(gcmCt) == expCtHex && Hex.Encode(tagOut) == expTagHex, "sm4-gcm rfc8998 appendix a.1 kat");
+
+        byte[] gcmDec = Sm4.DecryptGcm(key, gcmIv, gcmAad, gcmCt, tagOut);
+        Check(BytesEq(gcmDec, gcmPt), "sm4-gcm rfc8998 decrypt");
+
+        byte[] combined = Sm4.EncryptGcm(key, gcmIv, gcmAad, data311);
+        byte[] combinedDec = Sm4.DecryptGcm(key, gcmIv, gcmAad, combined);
+        Check(combined != null && combined.Length == 327 && BytesEq(combinedDec, data311), "sm4-gcm combined 311B roundtrip");
+
+        // 非 12 字节 IV（16 字节 IV 走 GHASH J0 派生分支）
+        byte[] iv16Gcm = Sm4.EncryptGcm(key, iv16, gcmAad, data311);
+        Check(BytesEq(Sm4.DecryptGcm(key, iv16, gcmAad, iv16Gcm), data311), "sm4-gcm 16B iv roundtrip");
+
+        // 篡改密文与篡改 AAD 均必须返回 null
+        if (combined != null) {
+            combined[10] = (byte)(combined[10] ^ 128);
+            Check(Sm4.DecryptGcm(key, gcmIv, gcmAad, combined) == null, "sm4-gcm ciphertext tamper rejected");
+            combined[10] = (byte)(combined[10] ^ 128);
+        }
+        byte[] badAad = Hex.Decode("feedfacedeadbeeffeedfacedeadbeefabaddad3");
+        Check(Sm4.DecryptGcm(key, gcmIv, badAad, combined) == null, "sm4-gcm aad tamper rejected");
+
+        using (Sm4Cipher cipher = new Sm4Cipher(key)) {
+            byte[] sessCt = cipher.EncryptGcm(gcmIv, gcmAad, gcmPt);
+            byte[] sessPt = cipher.DecryptGcm(gcmIv, gcmAad, sessCt);
+            Check(BytesEq(sessPt, gcmPt), "sm4cipher session gcm roundtrip");
+        }
+    }
+
+    static void TestSm2() {
+        Sm2KeyPair kp = Sm2.GenerateKeyPair();
+        Check(kp.PrivateKey.Length == 32 && kp.PublicKey.Length == 65 && kp.CompressedPublicKey.Length == 33, "sm2 keygen shapes");
+
+        byte[] decomp = Sm2.DecompressPublicKey(kp.CompressedPublicKey);
+        byte[] recomp = Sm2.CompressPublicKey(kp.PublicKey);
+        Check(BytesEq(decomp, kp.PublicKey) && BytesEq(recomp, kp.CompressedPublicKey), "sm2 pubkey compress/decompress");
+
+        byte[] badPub = new byte[65];
+        Buffer.BlockCopy(kp.PublicKey, 0, badPub, 0, 65);
+        badPub[64] = (byte)(badPub[64] ^ 1);
+        Check(!Sm2.IsValidPublicKey(badPub), "sm2 invalid curve point rejected");
+
+        byte[] msg = new byte[200];
+        for (int i = 0; i < 200; i = i + 1) { msg[i] = (byte)((i * 19 + 41) & 255); }
+
+        byte[] rawSig = Sm2.SignData(kp.PrivateKey, msg);
+        byte[] derSig = Sm2.SignData(kp.PrivateKey, msg, Sm2.DefaultUserId, true);
+        Check(rawSig != null && rawSig.Length == 64 && derSig != null && (derSig[0] & 255) == 48, "sm2 sign raw & der");
+        Check(Sm2.VerifyData(kp.PublicKey, msg, rawSig), "sm2 verify raw with uncompressed pubkey");
+        Check(Sm2.VerifyData(kp.CompressedPublicKey, msg, derSig), "sm2 verify der with compressed pubkey");
+        Check(!Sm2.VerifyData(kp.PublicKey, msg, derSig, "other_user_id"), "sm2 verify wrong userid rejected");
+
+        byte[] badMsg = new byte[200];
+        Buffer.BlockCopy(msg, 0, badMsg, 0, 200);
+        badMsg[99] = (byte)(badMsg[99] ^ 1);
+        Check(!Sm2.VerifyData(kp.PublicKey, badMsg, derSig), "sm2 verify tampered message rejected");
+
+        // C1C3C2 与 C1C2C3 加解密及转换（含压缩公钥直传加密）
+        byte[] ctStd = Sm2.Encrypt(kp.CompressedPublicKey, msg);
+        byte[] ptStd = Sm2.Decrypt(kp.PrivateKey, ctStd);
+        Check(ctStd != null && ctStd.Length == 297 && BytesEq(ptStd, msg), "sm2 c1c3c2 encrypt/decrypt");
+
+        byte[] ctLegacy = Sm2.ConvertC1C3C2ToC1C2C3(ctStd);
+        byte[] ptLegacy = Sm2.DecryptC1C2C3(kp.PrivateKey, ctLegacy);
+        Check(BytesEq(ptLegacy, msg), "sm2 c1c2c3 conversion & decrypt");
+
+        if (ctStd != null) {
+            ctStd[70] = (byte)(ctStd[70] ^ 1);
+        }
+        Check(Sm2.Decrypt(kp.PrivateKey, ctStd) == null, "sm2 c3 tamper rejected");
+
+        // GM/T 0003.3 双边认证密钥协商（Alice <-> Bob）
+        Sm2KeyPair aliceStatic = Sm2.GenerateKeyPair();
+        Sm2KeyPair aliceEph = Sm2.GenerateKeyPair();
+        Sm2KeyPair bobStatic = Sm2.GenerateKeyPair();
+        Sm2KeyPair bobEph = Sm2.GenerateKeyPair();
+
+        Sm2KeyExchangeResult aliceRes = Sm2.KeyExchange(
+            true, 48,
+            aliceStatic.PrivateKey, aliceStatic.PublicKey,
+            aliceEph.PrivateKey, aliceEph.CompressedPublicKey,
+            bobStatic.CompressedPublicKey, bobEph.PublicKey,
+            "ALICE123@ZAN.DEV", "BOB456@ZAN.DEV");
+
+        Sm2KeyExchangeResult bobRes = Sm2.KeyExchange(
+            false, 48,
+            bobStatic.PrivateKey, bobStatic.PublicKey,
+            bobEph.PrivateKey, bobEph.PublicKey,
+            aliceStatic.PublicKey, aliceEph.PublicKey,
+            "BOB456@ZAN.DEV", "ALICE123@ZAN.DEV");
+
+        Check(aliceRes.Success && bobRes.Success && aliceRes.SharedKey.Length == 48, "sm2 keyexchange succeeded");
+        Check(BytesEq(aliceRes.SharedKey, bobRes.SharedKey) && BytesEq(aliceRes.S1, bobRes.S1) && BytesEq(aliceRes.S2, bobRes.S2), "sm2 keyexchange shared key & s1/s2 match");
+    }
+
+    static void Main() {
+        TestSm3();
+        TestSm4();
+        TestSm2();
+    }
+}

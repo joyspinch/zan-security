@@ -1,0 +1,106 @@
+using System;
+
+namespace Zan.Security.Cryptography;
+
+// 预扩展密钥的 SM4 会话上下文（适合高频报文网关、RPC 加密通道复用同一会话密钥）。
+// Dispose() / Clear() 会将缓存密钥与正反向轮密钥全部擦除清零。
+public class Sm4Cipher : IDisposable {
+    private byte[] rawKey;
+    private int[] rkEnc;
+    private int[] rkDec;
+    private bool disposed;
+
+    public Sm4Cipher(byte[] key) {
+        if (key == null || key.Length < 16) {
+            throw new ArgumentException("SM4 key must be at least 16 bytes");
+        }
+        this.rawKey = new byte[16];
+        Buffer.BlockCopy(key, 0, this.rawKey, 0, 16);
+        this.rkEnc = Sm4.KeyScheduleBytes(this.rawKey, 0, false);
+        this.rkDec = new int[32];
+        for (int i = 0; i < 32; i = i + 1) {
+            this.rkDec[i] = this.rkEnc[31 - i];
+        }
+        this.disposed = false;
+    }
+
+    private void EnsureAlive() {
+        if (this.disposed) {
+            throw new ObjectDisposedException("Sm4Cipher");
+        }
+    }
+
+    public void EncryptBlock(byte[] src, int srcOffset, byte[] dst, int dstOffset) {
+        this.EnsureAlive();
+        if (src == null || dst == null || srcOffset < 0 || dstOffset < 0 || srcOffset > src.Length - 16 || dstOffset > dst.Length - 16) {
+            throw new ArgumentOutOfRangeException("block buffer out of bounds");
+        }
+        Sm4.CryptBlockBytes(src, srcOffset, dst, dstOffset, this.rkEnc);
+    }
+
+    public void DecryptBlock(byte[] src, int srcOffset, byte[] dst, int dstOffset) {
+        this.EnsureAlive();
+        if (src == null || dst == null || srcOffset < 0 || dstOffset < 0 || srcOffset > src.Length - 16 || dstOffset > dst.Length - 16) {
+            throw new ArgumentOutOfRangeException("block buffer out of bounds");
+        }
+        Sm4.CryptBlockBytes(src, srcOffset, dst, dstOffset, this.rkDec);
+    }
+
+    public byte[] EncryptEcb(byte[] data, bool pkcs7Padding) {
+        this.EnsureAlive();
+        return Sm4.EncryptEcb(this.rawKey, data, pkcs7Padding);
+    }
+
+    public byte[] DecryptEcb(byte[] data, bool pkcs7Padding) {
+        this.EnsureAlive();
+        return Sm4.DecryptEcb(this.rawKey, data, pkcs7Padding);
+    }
+
+    public byte[] EncryptCbc(byte[] iv, byte[] data, bool pkcs7Padding) {
+        this.EnsureAlive();
+        return Sm4.EncryptCbc(this.rawKey, iv, data, pkcs7Padding);
+    }
+
+    public byte[] DecryptCbc(byte[] iv, byte[] data, bool pkcs7Padding) {
+        this.EnsureAlive();
+        return Sm4.DecryptCbc(this.rawKey, iv, data, pkcs7Padding);
+    }
+
+    public byte[] CryptCtr(byte[] iv16, byte[] data) {
+        this.EnsureAlive();
+        return Sm4.CryptCtr(this.rawKey, iv16, data);
+    }
+
+    public byte[] EncryptGcm(byte[] iv, byte[] aad, byte[] plaintext) {
+        this.EnsureAlive();
+        return Sm4.EncryptGcm(this.rawKey, iv, aad, plaintext);
+    }
+
+    public byte[] EncryptGcm(byte[] iv, byte[] aad, byte[] plaintext, byte[] tagOut) {
+        this.EnsureAlive();
+        return Sm4.EncryptGcm(this.rawKey, iv, aad, plaintext, tagOut);
+    }
+
+    public byte[] DecryptGcm(byte[] iv, byte[] aad, byte[] ciphertextWithTag) {
+        this.EnsureAlive();
+        return Sm4.DecryptGcm(this.rawKey, iv, aad, ciphertextWithTag);
+    }
+
+    public byte[] DecryptGcm(byte[] iv, byte[] aad, byte[] ciphertext, byte[] tag) {
+        this.EnsureAlive();
+        return Sm4.DecryptGcm(this.rawKey, iv, aad, ciphertext, tag);
+    }
+
+    public void Clear() {
+        if (!this.disposed) {
+            this.disposed = true;
+            if (this.rawKey != null) { Buffer.Fill(this.rawKey, 0, 16, 0); }
+            if (this.rkEnc != null) { Buffer.FillBytes(this.rkEnc, 0, 32, 0); }
+            if (this.rkDec != null) { Buffer.FillBytes(this.rkDec, 0, 32, 0); }
+        }
+    }
+
+    public void Dispose() {
+        this.Clear();
+    }
+}

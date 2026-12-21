@@ -3,7 +3,7 @@ using System.Runtime.Intrinsics;
 
 namespace Zan.Security.Cryptography;
 
-// 基于本命名空间中 SHA/MD5/SM3 原语的 HMAC（RFC 2104）。
+// 基于本命名空间中 SHA/MD5/SM3 原语的 HMAC（RFC 2104 / GM/T 0004）。
 // 所有支持的哈希均使用 64 字节分组。
 public class Hmac {
     public const int SHA256 = 0;
@@ -19,11 +19,12 @@ public class Hmac {
     }
 
     // 按算法编号分发到底层哈希的 `Hash`（未知编号按 SHA-256 处理）。
-    private static byte[] hashOf(int algo, string buf, int len) {
-        if (algo == 1) { return Sha1.Hash(buf, len); }
+    private static byte[] hashOfBytes(int algo, byte[] buf, int len) {
         if (algo == 2) { return Sm3.Hash(buf, len); }
-        if (algo == 3) { return Md5.Hash(buf, len); }
-        return Sha256.Hash(buf, len);
+        string s = buf;
+        if (algo == 1) { return Sha1.Hash(s, len); }
+        if (algo == 3) { return Md5.Hash(s, len); }
+        return Sha256.Hash(s, len);
     }
 
     // 硬件原地摘要快路径（免中间 byte[] 分配；不支持或回退时返回 false）。
@@ -45,13 +46,27 @@ public class Hmac {
     private static byte[] ComputeCore(int algo, byte[] keyBytes, string keyStr, int keyLen, byte[] msgBytes, string msgStr, int msgLen) {
         if (keyLen < 0) { keyLen = 0; }
         if (msgLen < 0) { msgLen = 0; }
+        if (algo == 2) {
+            byte[] fastOut = new byte[32];
+            if (keyBytes != null || keyLen == 0) {
+                if (msgBytes != null || msgLen == 0) {
+                    if (Buffer.HmacSm3Hardware(keyBytes, 0, keyLen, msgBytes, 0, msgLen, fastOut, 0) >= 0) {
+                        return fastOut;
+                    }
+                }
+            }
+            if (keyBytes == null && msgBytes == null) {
+                if (Buffer.HmacSm3Hardware(keyStr != null ? keyStr : "", keyLen, msgStr != null ? msgStr : "", msgLen, fastOut) >= 0) {
+                    return fastOut;
+                }
+            }
+        }
         int dlen = digestLen(algo);
         int outerLen = 64 + dlen;
         long innerLenL = 64L + (long)msgLen;
         long totalWorkL = (long)outerLen + innerLenL;
         if (totalWorkL <= 0 || totalWorkL > 2147483591L) { return null; }
         int innerLen = (int)innerLenL;
-        // work 布局：[0..63] = opad(先暂存 k0)，[64..64+dlen-1] = innerHash，[outerLen..outerLen+63] = ipad，[outerLen+64..] = msg
         byte[] work = new byte[(int)totalWorkL];
         if (keyLen > 64) {
             bool hashed = keyBytes != null
@@ -61,7 +76,7 @@ public class Hmac {
                 byte[] kTmp = new byte[keyLen];
                 if (keyBytes != null) { Buffer.BlockCopy(keyBytes, 0, kTmp, 0, keyLen); }
                 else { Buffer.CopyString(keyStr, 0, kTmp, 0, keyLen); }
-                byte[] hk = hashOf(algo, kTmp, keyLen);
+                byte[] hk = hashOfBytes(algo, kTmp, keyLen);
                 Buffer.BlockCopy(hk, 0, work, 0, dlen);
                 Buffer.Fill(kTmp, 0, keyLen, 0);
                 if (hk != null) { Buffer.Fill(hk, 0, dlen, 0); }
@@ -73,8 +88,8 @@ public class Hmac {
 
         Vector256 kLo = Vector256.Load(work, 0);
         Vector256 kHi = Vector256.Load(work, 32);
-        Vector256 vIpad = Vector256.Create((byte)54);  // ipad 0x36
-        Vector256 vOpad = Vector256.Create((byte)92);  // opad 0x5c
+        Vector256 vIpad = Vector256.Create((byte)54);
+        Vector256 vOpad = Vector256.Create((byte)92);
 
         Vector256.Store(work, 0, Vector256.Xor(kLo, vOpad));
         Vector256.Store(work, 32, Vector256.Xor(kHi, vOpad));
@@ -88,7 +103,7 @@ public class Hmac {
         if (!hashIntoBytes(algo, work, outerLen, innerLen, work, 64)) {
             byte[] inner = new byte[innerLen];
             Buffer.BlockCopy(work, outerLen, inner, 0, innerLen);
-            byte[] ih = hashOf(algo, inner, innerLen);
+            byte[] ih = hashOfBytes(algo, inner, innerLen);
             Buffer.BlockCopy(ih, 0, work, 64, dlen);
             Buffer.Fill(inner, 0, innerLen, 0);
             if (ih != null) { Buffer.Fill(ih, 0, dlen, 0); }
@@ -102,7 +117,7 @@ public class Hmac {
         byte[] outer = new byte[outerLen];
         Buffer.BlockCopy(work, 0, outer, 0, outerLen);
         Buffer.Fill(work, 0, (int)totalWorkL, 0);
-        byte[] fallback = hashOf(algo, outer, outerLen);
+        byte[] fallback = hashOfBytes(algo, outer, outerLen);
         Buffer.Fill(outer, 0, outerLen, 0);
         return fallback;
     }
@@ -146,7 +161,47 @@ public class Hmac {
     }
 
     public static byte[] Sm3(byte[] key, byte[] msg) {
-        return ComputeBytes(2, key, msg);
+        int kLen = (key == null) ? 0 : key.Length;
+        int mLen = (msg == null) ? 0 : msg.Length;
+        byte[] outb = new byte[32];
+        if (Buffer.HmacSm3Hardware(key, 0, kLen, msg, 0, mLen, outb, 0) >= 0) {
+            return outb;
+        }
+        return ComputeCore(2, key, null, kLen, msg, null, mLen);
+    }
+
+    public static byte[] Sm3(byte[] key, int keyLen, byte[] msg, int msgLen) {
+        if (keyLen < 0) { keyLen = 0; }
+        if (msgLen < 0) { msgLen = 0; }
+        if (keyLen > 0 && (key == null || keyLen > key.Length)) { return null; }
+        if (msgLen > 0 && (msg == null || msgLen > msg.Length)) { return null; }
+        byte[] outb = new byte[32];
+        if (Buffer.HmacSm3Hardware(key, 0, keyLen, msg, 0, msgLen, outb, 0) >= 0) {
+            return outb;
+        }
+        return ComputeCore(2, key, null, keyLen, msg, null, msgLen);
+    }
+
+    // 零堆分配原地 HMAC-SM3，将 32 字节摘要写入 dst[dstOffset..dstOffset+32)。
+    public static bool Sm3Into(byte[] key, int keyOffset, int keyLen, byte[] msg, int msgOffset, int msgLen, byte[] dst, int dstOffset) {
+        if (dst == null || dstOffset < 0 || dstOffset > dst.Length || 32 > dst.Length - dstOffset) { return false; }
+        if (keyLen < 0 || msgLen < 0) { return false; }
+        if (keyLen > 0 && (key == null || keyOffset < 0 || keyOffset > key.Length || keyLen > key.Length - keyOffset)) { return false; }
+        if (msgLen > 0 && (msg == null || msgOffset < 0 || msgOffset > msg.Length || msgLen > msg.Length - msgOffset)) { return false; }
+        if (Buffer.HmacSm3Hardware(key, keyOffset, keyLen, msg, msgOffset, msgLen, dst, dstOffset) >= 0) {
+            return true;
+        }
+        byte[] kSlice = new byte[keyLen];
+        if (keyLen > 0) { Buffer.BlockCopy(key, keyOffset, kSlice, 0, keyLen); }
+        byte[] mSlice = new byte[msgLen];
+        if (msgLen > 0) { Buffer.BlockCopy(msg, msgOffset, mSlice, 0, msgLen); }
+        byte[] mac = ComputeCore(2, kSlice, null, keyLen, mSlice, null, msgLen);
+        Buffer.Fill(kSlice, 0, keyLen, 0);
+        Buffer.Fill(mSlice, 0, msgLen, 0);
+        if (mac == null) { return false; }
+        Buffer.BlockCopy(mac, 0, dst, dstOffset, 32);
+        Buffer.Fill(mac, 0, 32, 0);
+        return true;
     }
 
     public static byte[] Md5(byte[] key, byte[] msg) {

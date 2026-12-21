@@ -2,176 +2,60 @@ using System;
 
 namespace Zan.Security.Cryptography;
 
-// GM/T 0004-2012 SM3（中国国家商用密码哈希算法），256 位输出。
-// 100% 纯 Zan 自举实现，消除循环内堆分配，采用原位分块与布尔置换优化。
+// GM/T 0004-2012 / GB/T 32905-2016 SM3 密码杂凑算法（256 位输出）。
+// 同时提供零拷贝硬件加速一次性接口、纯 Zan 常数分支软件回退、流式增量状态机、
+// HMAC-SM3 便捷封装与 GM/T 0003.4 / GB/T 32918.4 标准 KDF 密钥派生函数。
 public class Sm3 {
+    public const int DigestSize = 32;
+    public const int BlockSize = 64;
+
+    private int s0;
+    private int s1;
+    private int s2;
+    private int s3;
+    private int s4;
+    private int s5;
+    private int s6;
+    private int s7;
+    private byte[] blockBuf;
+    private int bufPos;
+    private long byteCount;
+    private int[] wScratch;
+    private int[] w1Scratch;
+
+    public Sm3() {
+        this.blockBuf = new byte[64];
+        this.wScratch = new int[68];
+        this.w1Scratch = new int[64];
+        this.Reset();
+    }
+
+    public void Reset() {
+        this.s0 = 1937774191;
+        this.s1 = 1226093241;
+        this.s2 = 388252375;
+        this.s3 = -628488704;
+        this.s4 = -1452330820;
+        this.s5 = 372324522;
+        this.s6 = -477237683;
+        this.s7 = -1325724082;
+        this.bufPos = 0;
+        this.byteCount = 0L;
+        Buffer.Fill(this.blockBuf, 0, 64, 0);
+    }
+
     private static int RotL32(int x, int n) {
         return (int)(((uint)x << n) | ((uint)x >> (32 - n)));
     }
 
-    // 布尔置换 P0(x) = x ^ ROTL9(x) ^ ROTL17(x)
     private static int P0(int x) {
         return x ^ RotL32(x, 9) ^ RotL32(x, 17);
     }
 
-    // 布尔置换 P1(x) = x ^ ROTL15(x) ^ ROTL23(x)
     private static int P1(int x) {
         return x ^ RotL32(x, 15) ^ RotL32(x, 23);
     }
 
-    // 计算 SM3；返回新分配的 32 字节摘要。
-    public static byte[] Hash(string msg, int len) {
-        if (len < 0) { return null; }
-        if (len > 0 && (msg == null || len > msg.Length)) { return null; }
-        byte[]? hw = Buffer.Sm3Hardware(msg, 0, len);
-        if (hw != null) {
-            return hw;
-        }
-
-        int a0 = 1937774191; int b0 = 1226093241; int c0 = 388252375; int d0 = -628488704;
-        int e0 = -1452330820; int f0 = 372324522; int g0 = -477237683; int h0 = -1325724082;
-
-        int[] w = new int[68];
-        int[] w1 = new int[64];
-
-        int blocks = len / 64;
-
-        for (int bl = 0; bl < blocks; bl = bl + 1) {
-            int off = bl * 64;
-            for (int t = 0; t < 16; t = t + 1) {
-                int j = off + t * 4;
-                w[t] = ((msg[j] & 255) << 24) | ((msg[j + 1] & 255) << 16) | ((msg[j + 2] & 255) << 8) | (msg[j + 3] & 255);
-            }
-            for (int t = 16; t < 68; t = t + 1) {
-                int x = w[t - 16] ^ w[t - 9] ^ RotL32(w[t - 3], 15);
-                w[t] = P1(x) ^ RotL32(w[t - 13], 7) ^ w[t - 6];
-            }
-            for (int t = 0; t < 64; t = t + 1) {
-                w1[t] = w[t] ^ w[t + 4];
-            }
-
-            int A = a0; int B = b0; int C = c0; int D = d0; int E = e0; int F = f0; int G = g0; int H = h0;
-            for (int j2 = 0; j2 < 64; j2 = j2 + 1) {
-                int tj;
-                if (j2 < 16) {
-                    tj = 2043430169;
-                } else {
-                    tj = 2055708042;
-                }
-                int rotA12 = RotL32(A, 12);
-                int ss1 = RotL32(rotA12 + E + RotL32(tj, j2 % 32), 7);
-                int ss2 = ss1 ^ rotA12;
-
-                int ff; int gg;
-                if (j2 < 16) {
-                    ff = A ^ B ^ C;
-                    gg = E ^ F ^ G;
-                } else {
-                    ff = (A & B) | (A & C) | (B & C);
-                    gg = (E & F) | ((~E) & G);
-                }
-
-                int tt1 = ff + D + ss2 + w1[j2];
-                int tt2 = gg + H + ss1 + w[j2];
-
-                D = C;
-                C = RotL32(B, 9);
-                B = A;
-                A = tt1;
-
-                H = G;
-                G = RotL32(F, 19);
-                F = E;
-                E = P0(tt2);
-            }
-
-            a0 = a0 ^ A; b0 = b0 ^ B; c0 = c0 ^ C; d0 = d0 ^ D;
-            e0 = e0 ^ E; f0 = f0 ^ F; g0 = g0 ^ G; h0 = h0 ^ H;
-        }
-
-        // 填充尾块 (Padding)
-        int rem = len - blocks * 64;
-        byte[] tail = new byte[128];
-        for (int i = 0; i < rem; i = i + 1) {
-            tail[i] = (byte)(msg[blocks * 64 + i] & 255);
-        }
-        tail[rem] = 128;
-        int tailPadBlocks = 1;
-        if (rem >= 56) {
-            tailPadBlocks = 2;
-        }
-        int totalTailBytes = tailPadBlocks * 64;
-        long bits = (long)len * 8;
-        int bi = totalTailBytes - 8;
-        tail[bi + 0] = (byte)((bits >> 56) & 255);
-        tail[bi + 1] = (byte)((bits >> 48) & 255);
-        tail[bi + 2] = (byte)((bits >> 40) & 255);
-        tail[bi + 3] = (byte)((bits >> 32) & 255);
-        tail[bi + 4] = (byte)((bits >> 24) & 255);
-        tail[bi + 5] = (byte)((bits >> 16) & 255);
-        tail[bi + 6] = (byte)((bits >> 8) & 255);
-        tail[bi + 7] = (byte)(bits & 255);
-
-        for (int tb = 0; tb < tailPadBlocks; tb = tb + 1) {
-            int toff = tb * 64;
-            for (int t = 0; t < 16; t = t + 1) {
-                int j = toff + t * 4;
-                w[t] = ((tail[j] & 255) << 24) | ((tail[j + 1] & 255) << 16) | ((tail[j + 2] & 255) << 8) | (tail[j + 3] & 255);
-            }
-            for (int t = 16; t < 68; t = t + 1) {
-                int x = w[t - 16] ^ w[t - 9] ^ RotL32(w[t - 3], 15);
-                w[t] = P1(x) ^ RotL32(w[t - 13], 7) ^ w[t - 6];
-            }
-            for (int t = 0; t < 64; t = t + 1) {
-                w1[t] = w[t] ^ w[t + 4];
-            }
-
-            int A = a0; int B = b0; int C = c0; int D = d0; int E = e0; int F = f0; int G = g0; int H = h0;
-            for (int j2 = 0; j2 < 64; j2 = j2 + 1) {
-                int tj;
-                if (j2 < 16) {
-                    tj = 2043430169;
-                } else {
-                    tj = 2055708042;
-                }
-                int rotA12 = RotL32(A, 12);
-                int ss1 = RotL32(rotA12 + E + RotL32(tj, j2 % 32), 7);
-                int ss2 = ss1 ^ rotA12;
-
-                int ff; int gg;
-                if (j2 < 16) {
-                    ff = A ^ B ^ C;
-                    gg = E ^ F ^ G;
-                } else {
-                    ff = (A & B) | (A & C) | (B & C);
-                    gg = (E & F) | ((~E) & G);
-                }
-
-                int tt1 = ff + D + ss2 + w1[j2];
-                int tt2 = gg + H + ss1 + w[j2];
-
-                D = C;
-                C = RotL32(B, 9);
-                B = A;
-                A = tt1;
-
-                H = G;
-                G = RotL32(F, 19);
-                F = E;
-                E = P0(tt2);
-            }
-
-            a0 = a0 ^ A; b0 = b0 ^ B; c0 = c0 ^ C; d0 = d0 ^ D;
-            e0 = e0 ^ E; f0 = f0 ^ F; g0 = g0 ^ G; h0 = h0 ^ H;
-        }
-
-        byte[] o = new byte[32];
-        wBE(o, 0, a0); wBE(o, 4, b0); wBE(o, 8, c0); wBE(o, 12, d0);
-        wBE(o, 16, e0); wBE(o, 20, f0); wBE(o, 24, g0); wBE(o, 28, h0);
-        return o;
-    }
-
-    // 按大端序把 32 位字 v 写入 b 偏移 o 处的 4 个字节。
     private static void wBE(byte[] b, int o, int v) {
         b[o] = (byte)((v >> 24) & 255);
         b[o + 1] = (byte)((v >> 16) & 255);
@@ -179,22 +63,410 @@ public class Sm3 {
         b[o + 3] = (byte)(v & 255);
     }
 
+    private static void CompressWords(int[] w, int[] w1, ref int a0, ref int b0, ref int c0, ref int d0, ref int e0, ref int f0, ref int g0, ref int h0) {
+        for (int t = 16; t < 68; t = t + 1) {
+            int x = w[t - 16] ^ w[t - 9] ^ RotL32(w[t - 3], 15);
+            w[t] = P1(x) ^ RotL32(w[t - 13], 7) ^ w[t - 6];
+        }
+        for (int t = 0; t < 64; t = t + 1) {
+            w1[t] = w[t] ^ w[t + 4];
+        }
+
+        int A = a0; int B = b0; int C = c0; int D = d0;
+        int E = e0; int F = f0; int G = g0; int H = h0;
+        for (int j2 = 0; j2 < 64; j2 = j2 + 1) {
+            int tj = j2 < 16 ? 2043430169 : 2055708042;
+            int rotA12 = RotL32(A, 12);
+            int ss1 = RotL32(rotA12 + E + RotL32(tj, j2 & 31), 7);
+            int ss2 = ss1 ^ rotA12;
+
+            int ff;
+            int gg;
+            if (j2 < 16) {
+                ff = A ^ B ^ C;
+                gg = E ^ F ^ G;
+            } else {
+                ff = (A & B) | (A & C) | (B & C);
+                gg = (E & F) | ((~E) & G);
+            }
+
+            int tt1 = ff + D + ss2 + w1[j2];
+            int tt2 = gg + H + ss1 + w[j2];
+
+            D = C;
+            C = RotL32(B, 9);
+            B = A;
+            A = tt1;
+
+            H = G;
+            G = RotL32(F, 19);
+            F = E;
+            E = P0(tt2);
+        }
+
+        a0 = a0 ^ A; b0 = b0 ^ B; c0 = c0 ^ C; d0 = d0 ^ D;
+        e0 = e0 ^ E; f0 = f0 ^ F; g0 = g0 ^ G; h0 = h0 ^ H;
+    }
+
+    private void CompressBlockBytes(byte[] src, int off) {
+        int[] w = this.wScratch;
+        for (int t = 0; t < 16; t = t + 1) {
+            int j = off + (t << 2);
+            w[t] = ((src[j] & 255) << 24) | ((src[j + 1] & 255) << 16) | ((src[j + 2] & 255) << 8) | (src[j + 3] & 255);
+        }
+        CompressWords(w, this.w1Scratch, ref this.s0, ref this.s1, ref this.s2, ref this.s3, ref this.s4, ref this.s5, ref this.s6, ref this.s7);
+    }
+
+    private void CompressBlockString(string src, int off) {
+        int[] w = this.wScratch;
+        for (int t = 0; t < 16; t = t + 1) {
+            int j = off + (t << 2);
+            w[t] = ((src[j] & 255) << 24) | ((src[j + 1] & 255) << 16) | ((src[j + 2] & 255) << 8) | (src[j + 3] & 255);
+        }
+        CompressWords(w, this.w1Scratch, ref this.s0, ref this.s1, ref this.s2, ref this.s3, ref this.s4, ref this.s5, ref this.s6, ref this.s7);
+    }
+
+    // 流式增量输入（byte[] 切片）。
+    public void Update(byte[] data, int offset, int count) {
+        if (data == null || count <= 0) { return; }
+        if (offset < 0 || offset > data.Length || count > data.Length - offset) {
+            throw new ArgumentOutOfRangeException("offset or count out of bounds");
+        }
+        this.byteCount = this.byteCount + (long)count;
+        int pos = offset;
+        int rem = count;
+        if (this.bufPos > 0) {
+            int need = 64 - this.bufPos;
+            int take = rem < need ? rem : need;
+            Buffer.BlockCopy(data, pos, this.blockBuf, this.bufPos, take);
+            this.bufPos = this.bufPos + take;
+            pos = pos + take;
+            rem = rem - take;
+            if (this.bufPos == 64) {
+                this.CompressBlockBytes(this.blockBuf, 0);
+                this.bufPos = 0;
+            }
+        }
+        while (rem >= 64) {
+            this.CompressBlockBytes(data, pos);
+            pos = pos + 64;
+            rem = rem - 64;
+        }
+        if (rem > 0) {
+            Buffer.BlockCopy(data, pos, this.blockBuf, 0, rem);
+            this.bufPos = rem;
+        }
+    }
+
+    public void Update(byte[] data) {
+        if (data == null || data.Length == 0) { return; }
+        this.Update(data, 0, data.Length);
+    }
+
+    // 流式增量输入（UTF-8 字符串字节切片）。
+    public void Update(string data, int offset, int count) {
+        if (data == null || count <= 0) { return; }
+        if (offset < 0 || offset > data.Length || count > data.Length - offset) {
+            throw new ArgumentOutOfRangeException("offset or count out of bounds");
+        }
+        this.byteCount = this.byteCount + (long)count;
+        int pos = offset;
+        int rem = count;
+        if (this.bufPos > 0) {
+            int need = 64 - this.bufPos;
+            int take = rem < need ? rem : need;
+            Buffer.CopyString(data, pos, this.blockBuf, this.bufPos, take);
+            this.bufPos = this.bufPos + take;
+            pos = pos + take;
+            rem = rem - take;
+            if (this.bufPos == 64) {
+                this.CompressBlockBytes(this.blockBuf, 0);
+                this.bufPos = 0;
+            }
+        }
+        while (rem >= 64) {
+            this.CompressBlockString(data, pos);
+            pos = pos + 64;
+            rem = rem - 64;
+        }
+        if (rem > 0) {
+            Buffer.CopyString(data, pos, this.blockBuf, 0, rem);
+            this.bufPos = rem;
+        }
+    }
+
+    public void Update(string data) {
+        if (data == null || data.Length == 0) { return; }
+        this.Update(data, 0, data.Length);
+    }
+
+    // 完成流式哈希并将 32 字节摘要写入 dst[dstOffset..dstOffset+32)，随后自动 Reset()。
+    public bool FinalInto(byte[] dst, int dstOffset) {
+        if (dst == null || dstOffset < 0 || dstOffset > dst.Length || 32 > dst.Length - dstOffset) {
+            return false;
+        }
+        long bits = this.byteCount * 8L;
+        int rem = this.bufPos;
+        this.blockBuf[rem] = 128;
+        if (rem >= 56) {
+            for (int i = rem + 1; i < 64; i = i + 1) { this.blockBuf[i] = 0; }
+            this.CompressBlockBytes(this.blockBuf, 0);
+            for (int i = 0; i < 56; i = i + 1) { this.blockBuf[i] = 0; }
+        } else {
+            for (int i = rem + 1; i < 56; i = i + 1) { this.blockBuf[i] = 0; }
+        }
+        this.blockBuf[56] = (byte)((bits >> 56) & 255L);
+        this.blockBuf[57] = (byte)((bits >> 48) & 255L);
+        this.blockBuf[58] = (byte)((bits >> 40) & 255L);
+        this.blockBuf[59] = (byte)((bits >> 32) & 255L);
+        this.blockBuf[60] = (byte)((bits >> 24) & 255L);
+        this.blockBuf[61] = (byte)((bits >> 16) & 255L);
+        this.blockBuf[62] = (byte)((bits >> 8) & 255L);
+        this.blockBuf[63] = (byte)(bits & 255L);
+        this.CompressBlockBytes(this.blockBuf, 0);
+
+        wBE(dst, dstOffset + 0, this.s0);
+        wBE(dst, dstOffset + 4, this.s1);
+        wBE(dst, dstOffset + 8, this.s2);
+        wBE(dst, dstOffset + 12, this.s3);
+        wBE(dst, dstOffset + 16, this.s4);
+        wBE(dst, dstOffset + 20, this.s5);
+        wBE(dst, dstOffset + 24, this.s6);
+        wBE(dst, dstOffset + 28, this.s7);
+        this.Reset();
+        return true;
+    }
+
+    public byte[] Final() {
+        byte[] outb = new byte[32];
+        this.FinalInto(outb, 0);
+        return outb;
+    }
+
+    // 纯 Zan 软件核心（字符串切片 -> dst[dstOff..dstOff+32)）
+    private static void SoftwareHashStringInto(string msg, int srcOff, int len, byte[] dst, int dstOff) {
+        int a0 = 1937774191; int b0 = 1226093241; int c0 = 388252375; int d0 = -628488704;
+        int e0 = -1452330820; int f0 = 372324522; int g0 = -477237683; int h0 = -1325724082;
+
+        int[] w = new int[68];
+        int[] w1 = new int[64];
+        int blocks = len >> 6;
+
+        for (int bl = 0; bl < blocks; bl = bl + 1) {
+            int off = srcOff + (bl << 6);
+            for (int t = 0; t < 16; t = t + 1) {
+                int j = off + (t << 2);
+                w[t] = ((msg[j] & 255) << 24) | ((msg[j + 1] & 255) << 16) | ((msg[j + 2] & 255) << 8) | (msg[j + 3] & 255);
+            }
+            CompressWords(w, w1, ref a0, ref b0, ref c0, ref d0, ref e0, ref f0, ref g0, ref h0);
+        }
+
+        int rem = len - (blocks << 6);
+        byte[] tail = new byte[128];
+        int tailBase = srcOff + (blocks << 6);
+        for (int i = 0; i < rem; i = i + 1) {
+            tail[i] = (byte)(msg[tailBase + i] & 255);
+        }
+        FinishSoftwareTail(tail, rem, (long)len, w, w1, ref a0, ref b0, ref c0, ref d0, ref e0, ref f0, ref g0, ref h0, dst, dstOff);
+    }
+
+    // 纯 Zan 软件核心（byte[] 切片零拷贝直读 -> dst[dstOff..dstOff+32)，绝不触发 string 隐式复制）
+    private static void SoftwareHashBytesInto(byte[] msg, int srcOff, int len, byte[] dst, int dstOff) {
+        int a0 = 1937774191; int b0 = 1226093241; int c0 = 388252375; int d0 = -628488704;
+        int e0 = -1452330820; int f0 = 372324522; int g0 = -477237683; int h0 = -1325724082;
+
+        int[] w = new int[68];
+        int[] w1 = new int[64];
+        int blocks = len >> 6;
+
+        for (int bl = 0; bl < blocks; bl = bl + 1) {
+            int off = srcOff + (bl << 6);
+            for (int t = 0; t < 16; t = t + 1) {
+                int j = off + (t << 2);
+                w[t] = ((msg[j] & 255) << 24) | ((msg[j + 1] & 255) << 16) | ((msg[j + 2] & 255) << 8) | (msg[j + 3] & 255);
+            }
+            CompressWords(w, w1, ref a0, ref b0, ref c0, ref d0, ref e0, ref f0, ref g0, ref h0);
+        }
+
+        int rem = len - (blocks << 6);
+        byte[] tail = new byte[128];
+        if (rem > 0) {
+            Buffer.BlockCopy(msg, srcOff + (blocks << 6), tail, 0, rem);
+        }
+        FinishSoftwareTail(tail, rem, (long)len, w, w1, ref a0, ref b0, ref c0, ref d0, ref e0, ref f0, ref g0, ref h0, dst, dstOff);
+    }
+
+    private static void FinishSoftwareTail(byte[] tail, int rem, long totalBytes, int[] w, int[] w1, ref int a0, ref int b0, ref int c0, ref int d0, ref int e0, ref int f0, ref int g0, ref int h0, byte[] dst, int dstOff) {
+        tail[rem] = 128;
+        int tailPadBlocks = rem >= 56 ? 2 : 1;
+        int totalTailBytes = tailPadBlocks << 6;
+        long bits = totalBytes * 8L;
+        int bi = totalTailBytes - 8;
+        tail[bi + 0] = (byte)((bits >> 56) & 255L);
+        tail[bi + 1] = (byte)((bits >> 48) & 255L);
+        tail[bi + 2] = (byte)((bits >> 40) & 255L);
+        tail[bi + 3] = (byte)((bits >> 32) & 255L);
+        tail[bi + 4] = (byte)((bits >> 24) & 255L);
+        tail[bi + 5] = (byte)((bits >> 16) & 255L);
+        tail[bi + 6] = (byte)((bits >> 8) & 255L);
+        tail[bi + 7] = (byte)(bits & 255L);
+
+        for (int tb = 0; tb < tailPadBlocks; tb = tb + 1) {
+            int toff = tb << 6;
+            for (int t = 0; t < 16; t = t + 1) {
+                int j = toff + (t << 2);
+                w[t] = ((tail[j] & 255) << 24) | ((tail[j + 1] & 255) << 16) | ((tail[j + 2] & 255) << 8) | (tail[j + 3] & 255);
+            }
+            CompressWords(w, w1, ref a0, ref b0, ref c0, ref d0, ref e0, ref f0, ref g0, ref h0);
+        }
+
+        wBE(dst, dstOff + 0, a0); wBE(dst, dstOff + 4, b0); wBE(dst, dstOff + 8, c0); wBE(dst, dstOff + 12, d0);
+        wBE(dst, dstOff + 16, e0); wBE(dst, dstOff + 20, f0); wBE(dst, dstOff + 24, g0); wBE(dst, dstOff + 28, h0);
+    }
+
+    // 零分配原地计算 SM3（写入 dst[dstOffset..dstOffset+32)）。
+    public static bool HashInto(byte[] src, int srcOffset, int count, byte[] dst, int dstOffset) {
+        if (dst == null || count < 0 || dstOffset < 0 || dstOffset > dst.Length || 32 > dst.Length - dstOffset) {
+            return false;
+        }
+        if (count > 0 && (src == null || srcOffset < 0 || srcOffset > src.Length || count > src.Length - srcOffset)) {
+            return false;
+        }
+        if (Buffer.Sm3Into(src, count == 0 ? 0 : srcOffset, count, dst, dstOffset)) {
+            return true;
+        }
+        SoftwareHashBytesInto(src, count == 0 ? 0 : srcOffset, count, dst, dstOffset);
+        return true;
+    }
+
+    public static bool HashInto(string src, int srcOffset, int count, byte[] dst, int dstOffset) {
+        if (dst == null || count < 0 || dstOffset < 0 || dstOffset > dst.Length || 32 > dst.Length - dstOffset) {
+            return false;
+        }
+        if (count > 0 && (src == null || srcOffset < 0 || srcOffset > src.Length || count > src.Length - srcOffset)) {
+            return false;
+        }
+        if (Buffer.Sm3Into(src != null ? src : "", count == 0 ? 0 : srcOffset, count, dst, dstOffset)) {
+            return true;
+        }
+        SoftwareHashStringInto(src != null ? src : "", count == 0 ? 0 : srcOffset, count, dst, dstOffset);
+        return true;
+    }
+
+    // 计算 SM3；返回新分配的 32 字节摘要。
+    public static byte[] Hash(string msg, int len) {
+        if (len < 0) { return null; }
+        if (len > 0 && (msg == null || len > msg.Length)) { return null; }
+        byte[]? hw = Buffer.Sm3Hardware(msg != null ? msg : "", 0, len);
+        if (hw != null) {
+            return hw;
+        }
+        byte[] o = new byte[32];
+        SoftwareHashStringInto(msg != null ? msg : "", 0, len, o, 0);
+        return o;
+    }
+
+    // 字节数组零拷贝计算 SM3（直通 Buffer.Sm3Hardware(byte[], ...)，彻底消除隐式转 string 的全量堆复制）。
+    public static byte[] Hash(byte[] msg, int offset, int len) {
+        if (len < 0) { return null; }
+        if (len == 0) {
+            byte[]? hwEmpty = Buffer.Sm3Hardware("", 0, 0);
+            if (hwEmpty != null) { return hwEmpty; }
+            byte[] emptyOut = new byte[32];
+            SoftwareHashStringInto("", 0, 0, emptyOut, 0);
+            return emptyOut;
+        }
+        if (msg == null || offset < 0 || offset > msg.Length || len > msg.Length - offset) { return null; }
+        byte[]? hw = Buffer.Sm3Hardware(msg, offset, len);
+        if (hw != null) {
+            return hw;
+        }
+        byte[] o = new byte[32];
+        SoftwareHashBytesInto(msg, offset, len, o, 0);
+        return o;
+    }
+
     public static byte[] Hash(byte[] msg, int len) {
         if (msg == null || len <= 0) {
-            string empty = "";
-            return Hash(empty, 0);
+            if (len < 0) { return null; }
+            return Hash("", 0);
         }
-        string s = msg;
-        return Hash(s, len);
+        if (len > msg.Length) { return null; }
+        return Hash(msg, 0, len);
     }
 
     public static byte[] Hash(byte[] msg) {
-        if (msg == null) { return Hash(new byte[0], 0); }
-        return Hash(msg, msg.Length);
+        if (msg == null || msg.Length == 0) { return Hash("", 0); }
+        return Hash(msg, 0, msg.Length);
     }
 
     public static byte[] Hash(string msg) {
-        if (msg == null) { return Hash("", 0); }
+        if (msg == null || msg.Length == 0) { return Hash("", 0); }
         return Hash(msg, msg.Length);
+    }
+
+    // 计算小写十六进制 SM3 摘要字符串（64 字符）。
+    public static string HashHex(byte[] msg) {
+        byte[] h = Hash(msg);
+        return h != null ? Hex.Encode(h, 32) : "";
+    }
+
+    public static string HashHex(string msg) {
+        byte[] h = Hash(msg);
+        return h != null ? Hex.Encode(h, 32) : "";
+    }
+
+    // 计算 HMAC-SM3（32 字节输出，零堆分配栈加速快路径）。
+    public static byte[] Hmac(byte[] key, byte[] data) {
+        return Cryptography.Hmac.Sm3(key, data);
+    }
+
+    public static byte[] Hmac(string key, string data) {
+        int kLen = key != null ? key.Length : 0;
+        int dLen = data != null ? data.Length : 0;
+        return Cryptography.Hmac.Compute(Cryptography.Hmac.SM3, key != null ? key : "", kLen, data != null ? data : "", dLen);
+    }
+
+    // GM/T 0003.4 / GB/T 32918.4 标准密钥派生函数 KDF(Z, klen)。
+    // 完整 32 字节块通过 HashInto 直接写入目标切片，零中间 byte[32] 堆分配。
+    public static byte[] Kdf(byte[] z, int zOffset, int zLen, int klen) {
+        if (klen < 0) { return null; }
+        byte[] outb = new byte[klen];
+        if (klen == 0) { return outb; }
+        if (zLen < 0 || (zLen > 0 && (z == null || zOffset < 0 || zOffset > z.Length || zLen > z.Length - zOffset))) {
+            return null;
+        }
+        byte[] work = new byte[zLen + 4];
+        if (zLen > 0) {
+            Buffer.BlockCopy(z, zOffset, work, 0, zLen);
+        }
+        byte[] tailDigest = null;
+        int ct = 1;
+        int pos = 0;
+        while (pos < klen) {
+            work[zLen]     = (byte)((ct >> 24) & 255);
+            work[zLen + 1] = (byte)((ct >> 16) & 255);
+            work[zLen + 2] = (byte)((ct >> 8) & 255);
+            work[zLen + 3] = (byte)(ct & 255);
+            int rem = klen - pos;
+            if (rem >= 32) {
+                HashInto(work, 0, zLen + 4, outb, pos);
+                pos = pos + 32;
+            } else {
+                if (tailDigest == null) { tailDigest = new byte[32]; }
+                HashInto(work, 0, zLen + 4, tailDigest, 0);
+                Buffer.BlockCopy(tailDigest, 0, outb, pos, rem);
+                pos = pos + rem;
+            }
+            ct = ct + 1;
+        }
+        Buffer.Fill(work, 0, zLen + 4, 0);
+        if (tailDigest != null) { Buffer.Fill(tailDigest, 0, 32, 0); }
+        return outb;
+    }
+
+    public static byte[] Kdf(byte[] z, int klen) {
+        int zLen = z != null ? z.Length : 0;
+        return Kdf(z, 0, zLen, klen);
     }
 }

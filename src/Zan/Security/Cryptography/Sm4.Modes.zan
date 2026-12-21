@@ -1,0 +1,529 @@
+using System;
+
+namespace Zan.Security.Cryptography;
+
+// SM4 工业级全工作模式封装（GB/T 32907-2016 / GM/T 0002-2012 / RFC 8998）：
+// - byte[] 单分组 ECB、多分组 ECB（PKCS#7 / 无填充）
+// - byte[] CBC（PKCS#7 常数时间去填充 / 无填充）
+// - byte[] CTR 流模式（128 位大端计数器）
+// - byte[] GCM 认证加密 AEAD（RFC 8998，硬件 PMULL/PCLMULQDQ GHASH + 8 分组位切片 CTR 快路径，含纯 Zan 常数时间回退）
+public partial class Sm4 {
+
+    // 常数时间 PKCS#7 去填充校验：返回有效明文长度，填充非法时返回 -1。
+    internal static int UnpadPkcs7ConstantTime(byte[] buf, int len) {
+        if (buf == null || len <= 0 || (len & 15) != 0) { return -1; }
+        int pad = buf[len - 1] & 255;
+        int bad = ((pad - 1) >> 31) | ((16 - pad) >> 31);
+        for (int i = 0; i < 16; i = i + 1) {
+            int idx = len - 1 - i;
+            int inPadMask = (i - pad) >> 31; // i < pad 时为 -1，否则为 0
+            bad = bad | (inPadMask & ((buf[idx] & 255) ^ pad));
+        }
+        if (bad != 0) { return -1; }
+        return len - pad;
+    }
+
+    internal static void Inc128Be(byte[] ctr) {
+        int carry = 1;
+        for (int i = 15; i >= 0 && carry != 0; i = i - 1) {
+            int s = (ctr[i] & 255) + carry;
+            ctr[i] = (byte)(s & 255);
+            carry = s >> 8;
+        }
+    }
+
+    internal static void Inc32Be(byte[] ctr) {
+        int carry = 1;
+        for (int i = 15; i >= 12 && carry != 0; i = i - 1) {
+            int s = (ctr[i] & 255) + carry;
+            ctr[i] = (byte)(s & 255);
+            carry = s >> 8;
+        }
+    }
+
+    private static ulong LoadBeU64(byte[] b, int off) {
+        return (((ulong)(b[off + 0] & 255)) << 56)
+             | (((ulong)(b[off + 1] & 255)) << 48)
+             | (((ulong)(b[off + 2] & 255)) << 40)
+             | (((ulong)(b[off + 3] & 255)) << 32)
+             | (((ulong)(b[off + 4] & 255)) << 24)
+             | (((ulong)(b[off + 5] & 255)) << 16)
+             | (((ulong)(b[off + 6] & 255)) << 8)
+             | ((ulong)(b[off + 7] & 255));
+    }
+
+    private static void StoreBeU64(byte[] b, int off, ulong v) {
+        b[off + 0] = (byte)((v >> 56) & 255UL);
+        b[off + 1] = (byte)((v >> 48) & 255UL);
+        b[off + 2] = (byte)((v >> 40) & 255UL);
+        b[off + 3] = (byte)((v >> 32) & 255UL);
+        b[off + 4] = (byte)((v >> 24) & 255UL);
+        b[off + 5] = (byte)((v >> 16) & 255UL);
+        b[off + 6] = (byte)((v >> 8) & 255UL);
+        b[off + 7] = (byte)(v & 255UL);
+    }
+
+    // 常数时间 GF(2^128) 乘法（无分支掩码，服务于纯 Zan 软件 GCM 回退）
+    private static void Gf128Mul(ref ulong yHi, ref ulong yLo, ulong hHi, ulong hLo) {
+        ulong zHi = 0UL;
+        ulong zLo = 0UL;
+        ulong vHi = hHi;
+        ulong vLo = hLo;
+        ulong xHi = yHi;
+        ulong xLo = yLo;
+        for (int i = 0; i < 64; i = i + 1) {
+            ulong bit = (xHi >> (63 - i)) & 1UL;
+            ulong mask = 0UL - bit;
+            zHi = zHi ^ (vHi & mask);
+            zLo = zLo ^ (vLo & mask);
+            ulong lsb = vLo & 1UL;
+            vLo = (vLo >> 1) | ((vHi & 1UL) << 63);
+            vHi = (vHi >> 1) ^ ((0UL - lsb) & 0xE100000000000000UL);
+        }
+        for (int i = 0; i < 64; i = i + 1) {
+            ulong bit = (xLo >> (63 - i)) & 1UL;
+            ulong mask = 0UL - bit;
+            zHi = zHi ^ (vHi & mask);
+            zLo = zLo ^ (vLo & mask);
+            ulong lsb = vLo & 1UL;
+            vLo = (vLo >> 1) | ((vHi & 1UL) << 63);
+            vHi = (vHi >> 1) ^ ((0UL - lsb) & 0xE100000000000000UL);
+        }
+        yHi = zHi;
+        yLo = zLo;
+    }
+
+    private static void GhashFeedBytes(ref ulong yHi, ref ulong yLo, ulong hHi, ulong hLo, byte[] data, int off, int len, byte[] pad16) {
+        int p = 0;
+        while (p + 16 <= len) {
+            yHi = yHi ^ LoadBeU64(data, off + p);
+            yLo = yLo ^ LoadBeU64(data, off + p + 8);
+            Gf128Mul(ref yHi, ref yLo, hHi, hLo);
+            p = p + 16;
+        }
+        int rem = len - p;
+        if (rem > 0) {
+            Buffer.Fill(pad16, 0, 16, 0);
+            Buffer.BlockCopy(data, off + p, pad16, 0, rem);
+            yHi = yHi ^ LoadBeU64(pad16, 0);
+            yLo = yLo ^ LoadBeU64(pad16, 8);
+            Gf128Mul(ref yHi, ref yLo, hHi, hLo);
+        }
+    }
+
+    internal static void SoftwareGcmComputeJ0(ulong hHi, ulong hLo, byte[] iv, int ivOff, int ivLen, byte[] j0, byte[] pad16) {
+        if (ivLen == 12) {
+            Buffer.BlockCopy(iv, ivOff, j0, 0, 12);
+            j0[12] = 0; j0[13] = 0; j0[14] = 0; j0[15] = 1;
+            return;
+        }
+        ulong yHi = 0UL;
+        ulong yLo = 0UL;
+        GhashFeedBytes(ref yHi, ref yLo, hHi, hLo, iv, ivOff, ivLen, pad16);
+        yLo = yLo ^ (((ulong)ivLen) * 8UL);
+        Gf128Mul(ref yHi, ref yLo, hHi, hLo);
+        StoreBeU64(j0, 0, yHi);
+        StoreBeU64(j0, 8, yLo);
+    }
+
+    internal static void SoftwareGcmGctr(int[] rkEnc, byte[] j0, byte[] src, int srcOff, int len, byte[] dst, int dstOff) {
+        if (len <= 0) { return; }
+        byte[] ctr = new byte[16];
+        byte[] ks = new byte[16];
+        Buffer.BlockCopy(j0, 0, ctr, 0, 16);
+        int p = 0;
+        while (p < len) {
+            Inc32Be(ctr);
+            Sm4.CryptBlockBytes(ctr, 0, ks, 0, rkEnc);
+            int take = len - p;
+            if (take > 16) { take = 16; }
+            for (int i = 0; i < take; i = i + 1) {
+                dst[dstOff + p + i] = (byte)((src[srcOff + p + i] & 255) ^ (ks[i] & 255));
+            }
+            p = p + take;
+        }
+    }
+
+    internal static void SoftwareGcmTag(int[] rkEnc, ulong hHi, ulong hLo, byte[] j0, byte[] aad, int aadOff, int aadLen, byte[] ct, int ctOff, int ctLen, byte[] tagOut, int tagOff) {
+        byte[] pad16 = new byte[16];
+        ulong yHi = 0UL;
+        ulong yLo = 0UL;
+        if (aadLen > 0) {
+            GhashFeedBytes(ref yHi, ref yLo, hHi, hLo, aad, aadOff, aadLen, pad16);
+        }
+        if (ctLen > 0) {
+            GhashFeedBytes(ref yHi, ref yLo, hHi, hLo, ct, ctOff, ctLen, pad16);
+        }
+        yHi = yHi ^ (((ulong)aadLen) * 8UL);
+        yLo = yLo ^ (((ulong)ctLen) * 8UL);
+        Gf128Mul(ref yHi, ref yLo, hHi, hLo);
+
+        byte[] sBlk = new byte[16];
+        StoreBeU64(sBlk, 0, yHi);
+        StoreBeU64(sBlk, 8, yLo);
+        byte[] ej0 = new byte[16];
+        Sm4.CryptBlockBytes(j0, 0, ej0, 0, rkEnc);
+        for (int i = 0; i < 16; i = i + 1) {
+            tagOut[tagOff + i] = (byte)((ej0[i] & 255) ^ (sBlk[i] & 255));
+        }
+    }
+
+    internal static void SoftwareGcmEncryptWithRk(int[] rkEnc, byte[] iv, int ivOff, int ivLen, byte[] aad, int aadOff, int aadLen, byte[] pt, int ptOff, int ptLen, byte[] ct, int ctOff, byte[] tagOut, int tagOff) {
+        byte[] zero16 = new byte[16];
+        byte[] hBytes = new byte[16];
+        Sm4.CryptBlockBytes(zero16, 0, hBytes, 0, rkEnc);
+        ulong hHi = LoadBeU64(hBytes, 0);
+        ulong hLo = LoadBeU64(hBytes, 8);
+        byte[] j0 = new byte[16];
+        SoftwareGcmComputeJ0(hHi, hLo, iv, ivOff, ivLen, j0, zero16);
+        SoftwareGcmGctr(rkEnc, j0, pt, ptOff, ptLen, ct, ctOff);
+        SoftwareGcmTag(rkEnc, hHi, hLo, j0, aad, aadOff, aadLen, ct, ctOff, ptLen, tagOut, tagOff);
+    }
+
+    internal static bool SoftwareGcmDecryptWithRk(int[] rkEnc, byte[] iv, int ivOff, int ivLen, byte[] aad, int aadOff, int aadLen, byte[] ct, int ctOff, int ctLen, byte[] tag, int tagOff, byte[] pt, int ptOff) {
+        byte[] zero16 = new byte[16];
+        byte[] hBytes = new byte[16];
+        Sm4.CryptBlockBytes(zero16, 0, hBytes, 0, rkEnc);
+        ulong hHi = LoadBeU64(hBytes, 0);
+        ulong hLo = LoadBeU64(hBytes, 8);
+        byte[] j0 = new byte[16];
+        SoftwareGcmComputeJ0(hHi, hLo, iv, ivOff, ivLen, j0, zero16);
+        byte[] expectedTag = new byte[16];
+        SoftwareGcmTag(rkEnc, hHi, hLo, j0, aad, aadOff, aadLen, ct, ctOff, ctLen, expectedTag, 0);
+        int diff = 0;
+        for (int i = 0; i < 16; i = i + 1) {
+            diff = diff | ((expectedTag[i] & 255) ^ (tag[tagOff + i] & 255));
+        }
+        if (diff != 0) {
+            return false;
+        }
+        SoftwareGcmGctr(rkEnc, j0, ct, ctOff, ctLen, pt, ptOff);
+        return true;
+    }
+
+    // ===== 单分组 ECB（byte[]）=====
+
+    public static byte[] EncryptBlock(byte[] key, byte[] in16) {
+        if (key == null || in16 == null || key.Length < 16 || in16.Length < 16) { return null; }
+        byte[] out16 = new byte[16];
+        if (Buffer.Sm4EcbCryptHardware(out16, 0, in16, 0, 16, key, true) >= 0) {
+            return out16;
+        }
+        int[] rk = Sm4.KeyScheduleBytes(key, 0, false);
+        Sm4.CryptBlockBytes(in16, 0, out16, 0, rk);
+        return out16;
+    }
+
+    public static byte[] DecryptBlock(byte[] key, byte[] in16) {
+        if (key == null || in16 == null || key.Length < 16 || in16.Length < 16) { return null; }
+        byte[] out16 = new byte[16];
+        if (Buffer.Sm4EcbCryptHardware(out16, 0, in16, 0, 16, key, false) >= 0) {
+            return out16;
+        }
+        int[] rk = Sm4.KeyScheduleBytes(key, 0, true);
+        Sm4.CryptBlockBytes(in16, 0, out16, 0, rk);
+        return out16;
+    }
+
+    // ===== 多分组 ECB（支持 PKCS#7 填充或无填充）=====
+
+    public static byte[] EncryptEcb(byte[] key, byte[] data, bool pkcs7Padding) {
+        if (key == null || key.Length < 16) { return null; }
+        int len = data != null ? data.Length : 0;
+        if (len > 2147483600) { return null; }
+        if (!pkcs7Padding && (len & 15) != 0) { return null; }
+
+        int total = pkcs7Padding ? (len + (16 - (len & 15))) : len;
+        byte[] outb = new byte[total];
+        if (total == 0) { return outb; }
+
+        int fullLen = len & ~15;
+        bool hwOk = true;
+        if (fullLen > 0) {
+            hwOk = Buffer.Sm4EcbCryptHardware(outb, 0, data, 0, fullLen, key, true) >= 0;
+        }
+        if (pkcs7Padding) {
+            int rem = len - fullLen;
+            int pad = 16 - rem;
+            byte[] lastBlk = new byte[16];
+            if (rem > 0) { Buffer.BlockCopy(data, fullLen, lastBlk, 0, rem); }
+            for (int i = rem; i < 16; i = i + 1) { lastBlk[i] = (byte)pad; }
+            if (hwOk && Buffer.Sm4EcbCryptHardware(outb, fullLen, lastBlk, 0, 16, key, true) >= 0) {
+                return outb;
+            }
+            int[] rk = Sm4.KeyScheduleBytes(key, 0, false);
+            if (!hwOk) {
+                for (int off = 0; off < fullLen; off = off + 16) {
+                    Sm4.CryptBlockBytes(data, off, outb, off, rk);
+                }
+            }
+            Sm4.CryptBlockBytes(lastBlk, 0, outb, fullLen, rk);
+            return outb;
+        }
+        if (!hwOk) {
+            int[] rk = Sm4.KeyScheduleBytes(key, 0, false);
+            for (int off = 0; off < fullLen; off = off + 16) {
+                Sm4.CryptBlockBytes(data, off, outb, off, rk);
+            }
+        }
+        return outb;
+    }
+
+    public static byte[] EncryptEcb(byte[] key, byte[] data) {
+        return EncryptEcb(key, data, true);
+    }
+
+    public static byte[] DecryptEcb(byte[] key, byte[] data, bool pkcs7Padding) {
+        if (key == null || key.Length < 16 || data == null) { return null; }
+        int len = data.Length;
+        if ((len & 15) != 0) { return null; }
+        if (len == 0) {
+            return pkcs7Padding ? null : new byte[0];
+        }
+        byte[] tmp = new byte[len];
+        if (Buffer.Sm4EcbCryptHardware(tmp, 0, data, 0, len, key, false) < 0) {
+            int[] rk = Sm4.KeyScheduleBytes(key, 0, true);
+            for (int off = 0; off < len; off = off + 16) {
+                Sm4.CryptBlockBytes(data, off, tmp, off, rk);
+            }
+        }
+        if (!pkcs7Padding) { return tmp; }
+        int plainLen = UnpadPkcs7ConstantTime(tmp, len);
+        if (plainLen < 0) {
+            Buffer.Fill(tmp, 0, len, 0);
+            return null;
+        }
+        if (plainLen == len) { return tmp; }
+        byte[] outb = new byte[plainLen];
+        if (plainLen > 0) { Buffer.BlockCopy(tmp, 0, outb, 0, plainLen); }
+        Buffer.Fill(tmp, 0, len, 0);
+        return outb;
+    }
+
+    public static byte[] DecryptEcb(byte[] key, byte[] data) {
+        return DecryptEcb(key, data, true);
+    }
+
+    // ===== 多分组 CBC（byte[] 零拷贝，支持 PKCS#7 填充或无填充）=====
+
+    public static byte[] EncryptCbc(byte[] key, byte[] iv, byte[] data, bool pkcs7Padding) {
+        if (key == null || iv == null || key.Length < 16 || iv.Length < 16) { return null; }
+        int len = data != null ? data.Length : 0;
+        if (len > 2147483600) { return null; }
+        if (!pkcs7Padding && (len & 15) != 0) { return null; }
+
+        if (pkcs7Padding) {
+            int pad = 16 - (len & 15);
+            int total = len + pad;
+            byte[] outb = new byte[total];
+            if (Buffer.Sm4CbcEncryptHardware(outb, data, 0, len, key, iv) >= 0) {
+                return outb;
+            }
+            int[] rk = Sm4.KeyScheduleBytes(key, 0, false);
+            byte[] blk = new byte[16];
+            Buffer.BlockCopy(iv, 0, blk, 0, 16);
+            int off = 0;
+            while (off < total) {
+                for (int j = 0; j < 16; j = j + 1) {
+                    int b = (off + j < len) ? (data[off + j] & 255) : pad;
+                    blk[j] = (byte)((blk[j] & 255) ^ b);
+                }
+                Sm4.CryptBlockBytes(blk, 0, outb, off, rk);
+                Buffer.BlockCopy(outb, off, blk, 0, 16);
+                off = off + 16;
+            }
+            return outb;
+        }
+
+        byte[] rawOut = new byte[len];
+        if (len == 0) { return rawOut; }
+        if (Buffer.Sm4CbcRawHardware(rawOut, 0, data, 0, len, key, iv, true) >= 0) {
+            return rawOut;
+        }
+        int[] rkRaw = Sm4.KeyScheduleBytes(key, 0, false);
+        byte[] chain = new byte[16];
+        Buffer.BlockCopy(iv, 0, chain, 0, 16);
+        for (int off = 0; off < len; off = off + 16) {
+            for (int j = 0; j < 16; j = j + 1) {
+                chain[j] = (byte)((chain[j] & 255) ^ (data[off + j] & 255));
+            }
+            Sm4.CryptBlockBytes(chain, 0, rawOut, off, rkRaw);
+            Buffer.BlockCopy(rawOut, off, chain, 0, 16);
+        }
+        return rawOut;
+    }
+
+    public static byte[] EncryptCbc(byte[] key, byte[] iv, byte[] data) {
+        return EncryptCbc(key, iv, data, true);
+    }
+
+    public static byte[] DecryptCbc(byte[] key, byte[] iv, byte[] data, bool pkcs7Padding) {
+        if (key == null || iv == null || data == null || key.Length < 16 || iv.Length < 16) { return null; }
+        int len = data.Length;
+        if ((len & 15) != 0) { return null; }
+        if (len == 0) {
+            return pkcs7Padding ? null : new byte[0];
+        }
+        if (pkcs7Padding) {
+            byte[] tmp = new byte[len];
+            long res = Buffer.Sm4CbcDecryptHardware(tmp, data, 0, len, key, iv);
+            if (res >= 0) {
+                int plainLen = (int)res;
+                if (plainLen == len) { return tmp; }
+                byte[] outb = new byte[plainLen];
+                if (plainLen > 0) { Buffer.BlockCopy(tmp, 0, outb, 0, plainLen); }
+                Buffer.Fill(tmp, 0, len, 0);
+                return outb;
+            }
+            // Buffer.Sm4CbcDecryptHardware 在 ZAN_NO_HWACCEL=1 下仍执行原生 C/Zan 运行时路径；
+            // 若返回 -1 则做纯 Zan 常数时间回退以区分“无运行时入口”与“填充错误”。
+            int[] rk = Sm4.KeyScheduleBytes(key, 0, true);
+            byte[] prev = new byte[16];
+            byte[] decBlk = new byte[16];
+            Buffer.BlockCopy(iv, 0, prev, 0, 16);
+            for (int off = 0; off < len; off = off + 16) {
+                Sm4.CryptBlockBytes(data, off, decBlk, 0, rk);
+                for (int j = 0; j < 16; j = j + 1) {
+                    tmp[off + j] = (byte)((decBlk[j] & 255) ^ (prev[j] & 255));
+                }
+                Buffer.BlockCopy(data, off, prev, 0, 16);
+            }
+            int pLen = UnpadPkcs7ConstantTime(tmp, len);
+            if (pLen < 0) {
+                Buffer.Fill(tmp, 0, len, 0);
+                return null;
+            }
+            byte[] swOut = new byte[pLen];
+            if (pLen > 0) { Buffer.BlockCopy(tmp, 0, swOut, 0, pLen); }
+            Buffer.Fill(tmp, 0, len, 0);
+            return swOut;
+        }
+
+        byte[] rawPt = new byte[len];
+        if (Buffer.Sm4CbcRawHardware(rawPt, 0, data, 0, len, key, iv, false) >= 0) {
+            return rawPt;
+        }
+        int[] rkRaw = Sm4.KeyScheduleBytes(key, 0, true);
+        byte[] prevBlk = new byte[16];
+        byte[] curBlk = new byte[16];
+        Buffer.BlockCopy(iv, 0, prevBlk, 0, 16);
+        for (int off = 0; off < len; off = off + 16) {
+            Sm4.CryptBlockBytes(data, off, curBlk, 0, rkRaw);
+            for (int j = 0; j < 16; j = j + 1) {
+                rawPt[off + j] = (byte)((curBlk[j] & 255) ^ (prevBlk[j] & 255));
+            }
+            Buffer.BlockCopy(data, off, prevBlk, 0, 16);
+        }
+        return rawPt;
+    }
+
+    public static byte[] DecryptCbc(byte[] key, byte[] iv, byte[] data) {
+        return DecryptCbc(key, iv, data, true);
+    }
+
+    // ===== CTR 流加密/解密（128 位大端计数器，输入 iv16 不被原地污染）=====
+
+    public static byte[] CryptCtr(byte[] key, byte[] iv16, byte[] data) {
+        if (key == null || iv16 == null || key.Length < 16 || iv16.Length < 16) { return null; }
+        int len = data != null ? data.Length : 0;
+        byte[] outb = new byte[len];
+        if (len == 0) { return outb; }
+        byte[] ctr = new byte[16];
+        Buffer.BlockCopy(iv16, 0, ctr, 0, 16);
+        if (Buffer.Sm4CtrCryptHardware(outb, 0, data, 0, len, key, ctr) >= 0) {
+            return outb;
+        }
+        int[] rk = Sm4.KeyScheduleBytes(key, 0, false);
+        byte[] ks = new byte[16];
+        int p = 0;
+        while (p < len) {
+            Sm4.CryptBlockBytes(ctr, 0, ks, 0, rk);
+            int take = len - p;
+            if (take > 16) { take = 16; }
+            for (int i = 0; i < take; i = i + 1) {
+                outb[p + i] = (byte)((data[p + i] & 255) ^ (ks[i] & 255));
+            }
+            Inc128Be(ctr);
+            p = p + take;
+        }
+        return outb;
+    }
+
+    // ===== RFC 8998 SM4-GCM 认证加密（AEAD）=====
+
+    // 分离式标签输出：返回与 plaintext 等长的密文，16 字节认证标签写入 tagOut[0..16)。
+    public static byte[] EncryptGcm(byte[] key, byte[] iv, byte[] aad, byte[] plaintext, byte[] tagOut) {
+        if (key == null || iv == null || tagOut == null) { return null; }
+        if (key.Length < 16 || iv.Length == 0 || tagOut.Length < 16) { return null; }
+        int aadLen = aad != null ? aad.Length : 0;
+        int ptLen = plaintext != null ? plaintext.Length : 0;
+        byte[] ct = new byte[ptLen];
+        if (Buffer.Sm4GcmEncryptHardware(key, iv, 0, iv.Length, aad, 0, aadLen, plaintext, 0, ptLen, ct, 0, tagOut, 0) >= 0) {
+            return ct;
+        }
+        int[] rkEnc = Sm4.KeyScheduleBytes(key, 0, false);
+        SoftwareGcmEncryptWithRk(rkEnc, iv, 0, iv.Length, aad, 0, aadLen, plaintext, 0, ptLen, ct, 0, tagOut, 0);
+        return ct;
+    }
+
+    // 组合式输出：返回 `ciphertext || 16字节Tag`（标准 TLS 1.3 / 业务报文一体化载荷）。
+    public static byte[] EncryptGcm(byte[] key, byte[] iv, byte[] aad, byte[] plaintext) {
+        if (key == null || iv == null || key.Length < 16 || iv.Length == 0) { return null; }
+        int aadLen = aad != null ? aad.Length : 0;
+        int ptLen = plaintext != null ? plaintext.Length : 0;
+        if (ptLen > 2147483591 - 16) { return null; }
+        byte[] combined = new byte[ptLen + 16];
+        if (Buffer.Sm4GcmEncryptHardware(key, iv, 0, iv.Length, aad, 0, aadLen, plaintext, 0, ptLen, combined, 0, combined, ptLen) >= 0) {
+            return combined;
+        }
+        int[] rkEnc = Sm4.KeyScheduleBytes(key, 0, false);
+        SoftwareGcmEncryptWithRk(rkEnc, iv, 0, iv.Length, aad, 0, aadLen, plaintext, 0, ptLen, combined, 0, combined, ptLen);
+        return combined;
+    }
+
+    // 分离式标签校验解密：常数时间验证 16 字节 tag，篡改或认证失败返回 null 且绝不泄露明文。
+    public static byte[] DecryptGcm(byte[] key, byte[] iv, byte[] aad, byte[] ciphertext, byte[] tag) {
+        if (key == null || iv == null || tag == null) { return null; }
+        if (key.Length < 16 || iv.Length == 0 || tag.Length < 16) { return null; }
+        int aadLen = aad != null ? aad.Length : 0;
+        int ctLen = ciphertext != null ? ciphertext.Length : 0;
+        byte[] pt = new byte[ctLen];
+        long hw = Buffer.Sm4GcmDecryptHardware(key, iv, 0, iv.Length, aad, 0, aadLen, ciphertext, 0, ctLen, tag, 0, pt, 0);
+        if (hw >= 0) {
+            return pt;
+        }
+        if (hw == -2) {
+            Buffer.Fill(pt, 0, ctLen, 0);
+            return null;
+        }
+        int[] rkEnc = Sm4.KeyScheduleBytes(key, 0, false);
+        if (!SoftwareGcmDecryptWithRk(rkEnc, iv, 0, iv.Length, aad, 0, aadLen, ciphertext, 0, ctLen, tag, 0, pt, 0)) {
+            Buffer.Fill(pt, 0, ctLen, 0);
+            return null;
+        }
+        return pt;
+    }
+
+    // 组合式载荷解密：输入为 `ciphertext || 16字节Tag`，校验失败返回 null。
+    public static byte[] DecryptGcm(byte[] key, byte[] iv, byte[] aad, byte[] ciphertextWithTag) {
+        if (key == null || iv == null || ciphertextWithTag == null) { return null; }
+        if (key.Length < 16 || iv.Length == 0 || ciphertextWithTag.Length < 16) { return null; }
+        int aadLen = aad != null ? aad.Length : 0;
+        int ctLen = ciphertextWithTag.Length - 16;
+        byte[] pt = new byte[ctLen];
+        long hw = Buffer.Sm4GcmDecryptHardware(key, iv, 0, iv.Length, aad, 0, aadLen, ciphertextWithTag, 0, ctLen, ciphertextWithTag, ctLen, pt, 0);
+        if (hw >= 0) {
+            return pt;
+        }
+        if (hw == -2) {
+            Buffer.Fill(pt, 0, ctLen, 0);
+            return null;
+        }
+        int[] rkEnc = Sm4.KeyScheduleBytes(key, 0, false);
+        if (!SoftwareGcmDecryptWithRk(rkEnc, iv, 0, iv.Length, aad, 0, aadLen, ciphertextWithTag, 0, ctLen, ciphertextWithTag, ctLen, pt, 0)) {
+            Buffer.Fill(pt, 0, ctLen, 0);
+            return null;
+        }
+        return pt;
+    }
+}
