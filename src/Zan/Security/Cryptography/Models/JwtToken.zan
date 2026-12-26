@@ -37,8 +37,13 @@ public class JwtToken {
     // 解码后的紧凑 payload JSON，解码失败时为空字符串。
     public string PayloadJson() { return payloadJson; }
 
-    // 解码后的 header JsonDoc 平面磁带对象（零 DOM 堆分配），解码失败时为 null。
-    public JsonDoc? HeaderDoc() { return headerDoc; }
+    // 解码后的 header JsonDoc 平面磁带对象（零 DOM 堆分配，标准头按需惰性解析），解码失败时为 null。
+    public JsonDoc? HeaderDoc() {
+        if (this.headerDoc == null && this.headerJson != null && this.headerJson.Length > 0) {
+            try { this.headerDoc = JsonDoc.Parse(this.headerJson); } catch (Exception e) { this.headerDoc = null; }
+        }
+        return headerDoc;
+    }
 
     // 解码后的声明 JsonDoc 平面磁带对象（零 DOM 堆分配），解码失败时为 null。
     public JsonDoc? PayloadDoc() { return payloadDoc; }

@@ -51,104 +51,84 @@ public class Base64 {
         return Encode(s, buf.Length);
     }
 
-    // 单个 Base64 字符转 6 位值；非法字符返回 -1。
-    private static int dec(int c) {
-        if (c >= 65 && c <= 90) { return c - 65; }
-        if (c >= 97 && c <= 122) { return c - 71; }
-        if (c >= 48 && c <= 57) { return c + 4; }
-        if (c == 43) { return 62; }
-        if (c == 47) { return 63; }
-        return -1;
-    }
+    // 128 字节可打印 ASCII 查表（有效值 = val + 33，非法 = 32 ' '）。
+    static const string StdDecTable =
+        "                                           _   `UVWXYZ[\\]^       !\"#$%&'()*+,-./0123456789:      ;<=>?@ABCDEFGHIJKLMNOPQRST     ";
 
-    // 严格校验 RFC 4648 §4 标准 Base64 语法（仅允许 A-Z/a-z/0-9/+/，4 字符对齐，
-    // 最多 2 个末尾 '='，拒绝混用 Base64Url 字符或非法填充；与 .NET/Go/OpenSSL 一致，
-    // 兼容微信 EncodingAESKey 等 43 字符随机串补 '=' 的非零末位）。
-    private static bool ValidateStandard(string s) {
-        if (s == null) { return false; }
+    // 单遍严格校验并精确分配解码标准 Base64（RFC 4648 §4，零二次分配与拷贝）。
+    private static byte[]? DecodeExact(string s, out int decodedLen) {
+        if (s == null) { decodedLen = -1; return null; }
         int slen = s.Length;
-        if (slen == 0) { return true; }
-        if ((slen & 3) != 0) { return false; }
+        if (slen == 0) { decodedLen = 0; return new byte[0]; }
+        if ((slen & 3) != 0) { decodedLen = -1; return null; }
         int pad = 0;
         if ((s[slen - 1] & 255) == 61) {
             pad = 1;
             if ((s[slen - 2] & 255) == 61) { pad = 2; }
         }
-        int dataLen = slen - pad;
-        for (int i = 0; i < dataLen; i = i + 1) {
-            if (dec(s[i] & 255) < 0) { return false; }
+        int exactLen = (slen >> 2) * 3 - pad;
+        byte[] outb = new byte[exactLen];
+        string tbl = Base64.StdDecTable;
+        int fullEnd = pad == 0 ? slen : slen - 4;
+        int i = 0;
+        int o = 0;
+        while (i < fullEnd) {
+            int c0 = s[i] & 255;
+            int c1 = s[i + 1] & 255;
+            int c2 = s[i + 2] & 255;
+            int c3 = s[i + 3] & 255;
+            if (((c0 | c1 | c2 | c3) & ~127) != 0) { decodedLen = -1; return null; }
+            int d0 = (tbl[c0] & 255) - 33;
+            int d1 = (tbl[c1] & 255) - 33;
+            int d2 = (tbl[c2] & 255) - 33;
+            int d3 = (tbl[c3] & 255) - 33;
+            if ((d0 | d1 | d2 | d3) < 0) { decodedLen = -1; return null; }
+            int n = (d0 << 18) | (d1 << 12) | (d2 << 6) | d3;
+            outb[o]     = (byte)((n >> 16) & 255);
+            outb[o + 1] = (byte)((n >> 8) & 255);
+            outb[o + 2] = (byte)(n & 255);
+            o = o + 3;
+            i = i + 4;
         }
-        return true;
+        if (pad == 1) {
+            int c0 = s[i] & 255;
+            int c1 = s[i + 1] & 255;
+            int c2 = s[i + 2] & 255;
+            if (((c0 | c1 | c2) & ~127) != 0) { decodedLen = -1; return null; }
+            int d0 = (tbl[c0] & 255) - 33;
+            int d1 = (tbl[c1] & 255) - 33;
+            int d2 = (tbl[c2] & 255) - 33;
+            if ((d0 | d1 | d2) < 0) { decodedLen = -1; return null; }
+            outb[o]     = (byte)((d0 << 2) | (d1 >> 4));
+            outb[o + 1] = (byte)(((d1 & 15) << 4) | (d2 >> 2));
+            o = o + 2;
+        } else if (pad == 2) {
+            int c0 = s[i] & 255;
+            int c1 = s[i + 1] & 255;
+            if (((c0 | c1) & ~127) != 0) { decodedLen = -1; return null; }
+            int d0 = (tbl[c0] & 255) - 33;
+            int d1 = (tbl[c1] & 255) - 33;
+            if ((d0 | d1) < 0) { decodedLen = -1; return null; }
+            outb[o] = (byte)((d0 << 2) | (d1 >> 4));
+            o = o + 1;
+        }
+        decodedLen = o;
+        return outb;
     }
 
     // 将 Base64 文本解码为字节缓冲区；outLen[0] 写入解码字节数，非法输入置 -1 并返回 null。
     public static byte[]? Decode(string s, List<int> outLen) {
         if (outLen == null || outLen.Count == 0) { return null; }
-        if (s == null || !ValidateStandard(s)) { outLen[0] = -1; return null; }
-        int slen = s.Length;
-        if (slen == 0) { outLen[0] = 0; return new byte[0]; }
-        byte[] outb = new byte[slen];
-        long written = Buffer.Base64DecodeHardware(outb, 0, s, 0, slen);
-        if (written >= 0) {
-            outLen[0] = (int)written;
-            return outb;
-        }
-        // 硬件/原生解码未就绪或不支持时，平滑回退到下方的标准纯 Zan 解码器
-
-        int o = 0; int acc = 0; int nbits = 0;
-        int i = 0;
-        int count = 0;
-        while (i < slen) {
-            int c = s[i] & 255;
-            if (c == 61) { break; }  // '=' 开始填充
-            int d = dec(c);
-            if (d < 0) { outLen[0] = -1; return null; }
-            acc = (acc << 6) | d;
-            nbits = nbits + 6;
-            if (nbits >= 8) {
-                nbits = nbits - 8;
-                outb[o] = (acc >> nbits) & 255;
-                o = o + 1;
-            }
-            i = i + 1;
-            count = count + 1;
-        }
-        // 校验 '=' 填充：之后只能有 '='，且数量必须匹配最后一个量子。
-        int pad = 0;
-        while (i < slen) {
-            if ((s[i] & 255) != 61) { outLen[0] = -1; return null; }
-            pad = pad + 1;
-            i = i + 1;
-        }
-        if (count % 4 == 1) { outLen[0] = -1; return null; }
-        int expectedPad = 0;
-        if (count % 4 == 2) { expectedPad = 2; }
-        else if (count % 4 == 3) { expectedPad = 1; }
-        if (pad != expectedPad) { outLen[0] = -1; return null; }
-        outLen[0] = o;
-        return outb;
+        int n = -1;
+        byte[]? res = Base64.DecodeExact(s, out n);
+        outLen[0] = n;
+        return res;
     }
 
     public static byte[] Decode(string s) {
-        if (s == null || s.Length == 0 || !ValidateStandard(s)) { return new byte[0]; }
-        int slen = s.Length;
-        byte[] outb = new byte[slen];
-        long written = Buffer.Base64DecodeHardware(outb, 0, s, 0, slen);
-        if (written >= 0) {
-            int n = (int)written;
-            if (outb.Length == n) { return outb; }
-            byte[] res = new byte[n];
-            if (n > 0) { Buffer.BlockCopy(outb, 0, res, 0, n); }
-            return res;
-        }
-        List<int> outLen = new List<int>();
-        outLen.Add(0);
-        byte[]? b = Decode(s, outLen);
-        if (b == null || outLen[0] < 0) { return new byte[0]; }
-        int n2 = outLen[0];
-        if (b.Length == n2) { return b; }
-        byte[] res2 = new byte[n2];
-        if (n2 > 0) { Buffer.BlockCopy(b, 0, res2, 0, n2); }
-        return res2;
+        int n = -1;
+        byte[]? res = Base64.DecodeExact(s, out n);
+        if (res == null || n < 0) { return new byte[0]; }
+        return res;
     }
 }
