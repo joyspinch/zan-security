@@ -323,19 +323,21 @@ public class Jwt {
         } catch (JsonException e) {
             return Jwt.fail("malformed json");
         }
-        if (result.headerDoc == null || result.headerDoc.root < 0 || result.headerDoc.KindAt(result.headerDoc.root) != 5
-            || result.payloadDoc == null || result.payloadDoc.root < 0 || result.payloadDoc.KindAt(result.payloadDoc.root) != 5) {
+        JsonDoc? hDoc = result.headerDoc;
+        JsonDoc? pDoc = result.payloadDoc;
+        if (hDoc == null || hDoc.root < 0 || hDoc.KindAt(hDoc.root) != 5
+            || pDoc == null || pDoc.root < 0 || pDoc.KindAt(pDoc.root) != 5) {
             return Jwt.fail("jwt json must be objects");
         }
-        if (Jwt.hasDuplicateKeysDoc(result.headerDoc, result.headerDoc.root) || Jwt.hasDuplicateKeysDoc(result.payloadDoc, result.payloadDoc.root)) {
+        if (Jwt.hasDuplicateKeysDoc(hDoc, hDoc.root) || Jwt.hasDuplicateKeysDoc(pDoc, pDoc.root)) {
             return Jwt.fail("duplicate json key");
         }
         // RFC 7515 §4.1.11: 未实现的 crit 关键扩展头一律拒绝
-        if (result.headerDoc.Get(result.headerDoc.root, "crit") >= 0) {
+        if (hDoc.Get(hDoc.root, "crit") >= 0) {
             return Jwt.fail("unsupported crit header");
         }
-        int algSlot = result.headerDoc.Get(result.headerDoc.root, "alg");
-        if (algSlot < 0 || result.headerDoc.KindAt(algSlot) != 3 || result.headerDoc.StrAt(algSlot, "") != algorithm) {
+        int algSlot = hDoc.Get(hDoc.root, "alg");
+        if (algSlot < 0 || hDoc.KindAt(algSlot) != 3 || hDoc.StrAt(algSlot, "") != algorithm) {
             return Jwt.fail("algorithm rejected");
         }
         result.error = "";
@@ -345,7 +347,7 @@ public class Jwt {
     // 按调用方提供的 now 校验 exp/nbf（NumericDate）与 iss/aud
     // （空串关闭对应校验）；通过返回 ""，否则返回错误文案。
     private static string validateClaims(JwtToken token, long now, string issuer, string audience) {
-        JsonDoc payload = token.payloadDoc;
+        JsonDoc? payload = token.payloadDoc;
         if (payload == null || payload.root < 0) { return "malformed json"; }
         int root = payload.root;
         List<long> numericDate = new List<long>(); numericDate.Add(0);
@@ -392,7 +394,7 @@ public class Jwt {
     public static string CreateHs256(string payloadJson, string secret, int secretLen) {
         if (payloadJson == null || secret == null || secretLen < 0 || secretLen > secret.Length
             || payloadJson.Length > Jwt.maxPayloadSize()) { return ""; }
-        JsonDoc doc = null;
+        JsonDoc? doc = null;
         try { doc = JsonDoc.Parse(payloadJson); } catch (Exception e) { return ""; }
         if (doc == null || doc.root < 0 || doc.KindAt(doc.root) != 5 || Jwt.hasDuplicateKeysDoc(doc, doc.root)) { return ""; }
         string header = Jwt.Hs256Header;
@@ -429,7 +431,7 @@ public class Jwt {
     // 用 RSA 私钥创建 RS256 紧凑 JWT；密钥无法签名时返回空。
     public static string CreateRs256(string payloadJson, RsaKey privateKey) {
         if (payloadJson == null || privateKey == null || payloadJson.Length > Jwt.maxPayloadSize()) { return ""; }
-        JsonDoc doc = null;
+        JsonDoc? doc = null;
         try { doc = JsonDoc.Parse(payloadJson); } catch (Exception e) { return ""; }
         if (doc == null || doc.root < 0 || doc.KindAt(doc.root) != 5 || Jwt.hasDuplicateKeysDoc(doc, doc.root)) { return ""; }
         string header = Jwt.Rs256Header;
@@ -438,7 +440,8 @@ public class Jwt {
         string signatureBase64 = privateKey.SignSha256(signing);
         if (signatureBase64.Length == 0) { return ""; }
         List<int> sigLen = new List<int>(); sigLen.Add(0);
-        byte[] signature = Base64.Decode(signatureBase64, sigLen);
+        byte[]? signature = Base64.Decode(signatureBase64, sigLen);
+        if (signature == null || sigLen[0] < 0) { return ""; }
         return signing + "." + Jwt.Base64UrlEncode(signature, sigLen[0]);
     }
 

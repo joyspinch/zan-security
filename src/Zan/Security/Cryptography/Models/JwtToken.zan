@@ -9,10 +9,10 @@ public class JwtToken {
     public string error;
     public string headerJson;
     public string payloadJson;
-    public JsonDoc headerDoc;
-    public JsonDoc payloadDoc;
-    public JsonValue header;
-    public JsonValue payload;
+    public JsonDoc? headerDoc;
+    public JsonDoc? payloadDoc;
+    public JsonValue? header;
+    public JsonValue? payload;
 
     public JwtToken() {
         this.valid = false;
@@ -38,35 +38,40 @@ public class JwtToken {
     public string PayloadJson() { return payloadJson; }
 
     // 解码后的 header JsonDoc 平面磁带对象（零 DOM 堆分配），解码失败时为 null。
-    public JsonDoc HeaderDoc() { return headerDoc; }
+    public JsonDoc? HeaderDoc() { return headerDoc; }
 
     // 解码后的声明 JsonDoc 平面磁带对象（零 DOM 堆分配），解码失败时为 null。
-    public JsonDoc PayloadDoc() { return payloadDoc; }
+    public JsonDoc? PayloadDoc() { return payloadDoc; }
 
     // 零 DOM 声明读取静态重载（基于 payloadDoc 直接按点路径读取，无效令牌或缺失键返回 fallback）。
     public string Get(string path, string fallback = "") {
-        if (!this.valid || this.payloadDoc == null) { return fallback; }
-        return this.payloadDoc.Get(path, fallback);
+        JsonDoc? doc = this.payloadDoc;
+        if (!this.valid || doc == null) { return fallback; }
+        return doc.Get(path, fallback);
     }
 
     public int Get(string path, int fallback) {
-        if (!this.valid || this.payloadDoc == null) { return fallback; }
-        return this.payloadDoc.Get(path, fallback);
+        JsonDoc? doc = this.payloadDoc;
+        if (!this.valid || doc == null) { return fallback; }
+        return doc.Get(path, fallback);
     }
 
     public long Get(string path, long fallback) {
-        if (!this.valid || this.payloadDoc == null) { return fallback; }
-        return this.payloadDoc.Get(path, fallback);
+        JsonDoc? doc = this.payloadDoc;
+        if (!this.valid || doc == null) { return fallback; }
+        return doc.Get(path, fallback);
     }
 
     public double Get(string path, double fallback) {
-        if (!this.valid || this.payloadDoc == null) { return fallback; }
-        return this.payloadDoc.Get(path, fallback);
+        JsonDoc? doc = this.payloadDoc;
+        if (!this.valid || doc == null) { return fallback; }
+        return doc.Get(path, fallback);
     }
 
     public bool Get(string path, bool fallback) {
-        if (!this.valid || this.payloadDoc == null) { return fallback; }
-        return this.payloadDoc.Get(path, fallback);
+        JsonDoc? doc = this.payloadDoc;
+        if (!this.valid || doc == null) { return fallback; }
+        return doc.Get(path, fallback);
     }
 
     // 将有效声明一跳反序列化为强类型实体 T；令牌无效时返回 default(T)。
@@ -78,7 +83,7 @@ public class JwtToken {
     }
 
     // 解析后的 header 对象（惰性解析以保证向后兼容），解码或 JSON 解析失败时为 null。
-    public JsonValue Header() {
+    public JsonValue? Header() {
         if (this.header == null && this.headerJson.Length > 0) {
             try { this.header = JsonValue.Parse(this.headerJson); } catch (Exception e) { this.header = null; }
         }
@@ -86,7 +91,7 @@ public class JwtToken {
     }
 
     // 解析后的声明对象（惰性解析以保证向后兼容），解码或 JSON 解析失败时为 null。
-    public JsonValue Payload() {
+    public JsonValue? Payload() {
         if (this.payload == null && this.payloadJson.Length > 0) {
             try { this.payload = JsonValue.Parse(this.payloadJson); } catch (Exception e) { this.payload = null; }
         }

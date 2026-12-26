@@ -82,7 +82,7 @@ public class Base64 {
     }
 
     // 将 Base64 文本解码为字节缓冲区；outLen[0] 写入解码字节数，非法输入置 -1 并返回 null。
-    public static byte[] Decode(string s, List<int> outLen) {
+    public static byte[]? Decode(string s, List<int> outLen) {
         if (outLen == null || outLen.Count == 0) { return null; }
         if (s == null || !ValidateStandard(s)) { outLen[0] = -1; return null; }
         int slen = s.Length;
@@ -143,7 +143,7 @@ public class Base64 {
         }
         List<int> outLen = new List<int>();
         outLen.Add(0);
-        byte[] b = Decode(s, outLen);
+        byte[]? b = Decode(s, outLen);
         if (b == null || outLen[0] < 0) { return new byte[0]; }
         int n2 = outLen[0];
         if (b.Length == n2) { return b; }

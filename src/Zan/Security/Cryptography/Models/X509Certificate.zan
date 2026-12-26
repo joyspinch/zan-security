@@ -14,9 +14,9 @@ public class X509Certificate {
     string issuerCN;
     List<string> dnsNames;
     List<string> ipAddresses;
-    byte[] spki;
+    byte[]? spki;
     int spkiLen;
-    byte[] rawDer;
+    byte[]? rawDer;
     int rawDerLen;
 
     public X509Certificate() {
@@ -30,9 +30,15 @@ public class X509Certificate {
         this.spkiLen = 0;
         this.rawDer = null;
         this.rawDerLen = 0;
+        this.tbs = null;
+        this.signature = null;
+        this.rsaN = null;
+        this.rsaE = null;
+        this.ecX = null;
+        this.ecY = null;
     }
 
-    private static byte[] CopyBytes(byte[] source) {
+    private static byte[]? CopyBytes(byte[]? source) {
         if (source == null) { return null; }
         byte[] bytes = new byte[source.Length];
         Array.Copy(source, bytes, source.Length);
@@ -83,7 +89,7 @@ public class X509Certificate {
     }
 
     // 原始 DER 字节数据
-    public byte[] RawDer() { return this.rawDer; }
+    public byte[]? RawDer() { return this.rawDer; }
     public int RawDerLen() { return this.rawDerLen; }
 
     // 证书主题（Subject oneline 形如 /CN=.../O=...）
@@ -99,14 +105,15 @@ public class X509Certificate {
     // 主题备用名称（SAN）中的 IP 列表
     public List<string> IpAddresses() { return this.ipAddresses; }
     // 原始 DER 编码的 SubjectPublicKeyInfo（SPKI）字节缓冲
-    public byte[] Spki() { return this.spki; }
+    public byte[]? Spki() { return this.spki; }
     // SPKI 长度（字节数）
     public int SpkiLength() { return this.spkiLen; }
 
     // 计算 SPKI 的 SHA-256 摘要并编码为 Base64（即公钥固定 Pinning）。
     public string SpkiSha256Pin() {
-        if (this.spki == null || this.spkiLen <= 0) { return ""; }
-        string spkiStr = this.spki.ToStr(0, this.spkiLen);
+        byte[]? spkiBuf = this.spki;
+        if (spkiBuf == null || this.spkiLen <= 0) { return ""; }
+        string spkiStr = spkiBuf.ToStr(0, this.spkiLen);
         byte[] hash = Sha256.Hash(spkiStr, this.spkiLen);
         if (hash == null) { return ""; }
         string hashStr = hash.ToStr(0, 32);
@@ -140,7 +147,7 @@ public class X509Certificate {
     // 空标签（前导点/连续点/孤立点）拒绝；嵌入 NUL 由调用方拒绝；恰好
     // 一个尾随根点（"example.com."）剥除——它是同一 FQDN 的等价拼写，
     // 不是通配或子域边界。返回 null 表示拒绝。
-    private static string DnsCanonical(string s) {
+    private static string? DnsCanonical(string s) {
         if (s == null || s.Length == 0 || s.Length > 254) { return null; }
         int end = s.Length;
         if ((s[end - 1] & 255) == 46) {
@@ -172,7 +179,7 @@ public class X509Certificate {
         if (pattern == null || host == null) { return false; }
         for (int j = 0; j < pattern.Length; j = j + 1) { if ((pattern[j] & 255) == 0) { return false; } }
         for (int j = 0; j < host.Length; j = j + 1) { if ((host[j] & 255) == 0) { return false; } }
-        string hostCanon = X509Certificate.DnsCanonical(host);
+        string? hostCanon = X509Certificate.DnsCanonical(host);
         if (hostCanon == null) { return false; }
         int star = pattern.IndexOf("*");
         if (star > 0 || (star == 0 && !pattern.StartsWith("*."))) { return false; }
@@ -180,7 +187,7 @@ public class X509Certificate {
             // 通配符匹配：仅最左侧单 label（RFC 6125），父域至少两个
             // label（*.com 拒绝），且不得匹配 A-label 主机名首 label——
             // 通配证书不该宣称覆盖任意 IDN（Unicode/ACE 混淆面）。
-            string parent = X509Certificate.DnsCanonical(pattern.Substring(2));
+            string? parent = X509Certificate.DnsCanonical(pattern.Substring(2));
             if (parent == null || parent.IndexOf(".") < 0) { return false; }
             int dotIdx = hostCanon.IndexOf(".");
             if (dotIdx <= 0) { return false; }
@@ -188,7 +195,7 @@ public class X509Certificate {
             if (hostCanon.Length - dotIdx - 1 != parent.Length) { return false; }
             return X509Certificate.StrEqualsIgnoreCaseAt(parent, hostCanon, dotIdx + 1, parent.Length);
         }
-        string patternCanon = X509Certificate.DnsCanonical(pattern);
+        string? patternCanon = X509Certificate.DnsCanonical(pattern);
         if (patternCanon == null) { return false; }
         return StrEqualsIgnoreCase(patternCanon, hostCanon);
     }
@@ -209,8 +216,8 @@ public class X509Certificate {
             if (X509Certificate.DnsCanonical(host) == null) { return false; }
             return X509Certificate.MatchPattern(cn, host);
         }
-        string cnCanon = X509Certificate.DnsCanonical(cn);
-        string hostCanon = X509Certificate.DnsCanonical(host);
+        string? cnCanon = X509Certificate.DnsCanonical(cn);
+        string? hostCanon = X509Certificate.DnsCanonical(host);
         if (cnCanon != null && hostCanon != null) {
             return X509Certificate.StrEqualsIgnoreCase(cnCanon, hostCanon);
         }
@@ -432,7 +439,7 @@ public class X509Certificate {
     // 把主机名形态的 IP 字面量转成与 SAN 存储一致的规范文本；不是合法
     // IP 字面量（含 %zone、畸形 v6、越界 v4）返回 null，调用方按不匹配
     // 处理（fail-closed）。
-    private static string CanonicalizeHostIp(string host) {
+    private static string? CanonicalizeHostIp(string host) {
         string h = host;
         // [IPv6] 方括号形态
         if (h.Length >= 2 && (h[0] & 255) == 91 && (h[h.Length - 1] & 255) == 93) {
@@ -489,11 +496,11 @@ public class X509Certificate {
         if (isIp) {
             // 规范形比较：压缩/大小写/方括号形态归一后再比，跨族（v4/v6）
             // 文本不同天然不匹配；畸形 IP 字面量直接不匹配（fail-closed）。
-            string canon = X509Certificate.CanonicalizeHostIp(host);
+            string? canon = X509Certificate.CanonicalizeHostIp(host);
             if (canon == null) { return false; }
             if (this.ipAddresses != null && this.ipAddresses.Count > 0) {
                 for (int i = 0; i < this.ipAddresses.Count; i = i + 1) {
-                    string san = X509Certificate.CanonicalizeHostIp(this.ipAddresses[i]);
+                    string? san = X509Certificate.CanonicalizeHostIp(this.ipAddresses[i]);
                     if (san != null && StrEqualsIgnoreCase(san, canon)) { return true; }
                 }
                 return false;
@@ -570,16 +577,16 @@ public class X509Certificate {
         return oneline.ToString();
     }
 
-    byte[] tbs;
-    byte[] signature;
-    byte[] rsaN;
-    byte[] rsaE;
+    byte[]? tbs;
+    byte[]? signature;
+    byte[]? rsaN;
+    byte[]? rsaE;
     int rsaNLen;
     int rsaELen;
     bool hasEcKey;
     int ecCurve;
-    byte[] ecX;
-    byte[] ecY;
+    byte[]? ecX;
+    byte[]? ecY;
     bool sigIsEcdsa;
     int sigAlg;
     int issuerNameStart;
@@ -729,7 +736,7 @@ public class X509Certificate {
         return true;
     }
 
-    public static X509Certificate ParseForTls(byte[] der, int len) {
+    public static X509Certificate? ParseForTls(byte[] der, int len) {
         if (der == null || len < 32 || len > der.Length) { return null; }
         List<int> p = new List<int>(); p.Add(0);
         int certEnd = Tlv(der, len, p, 48);
@@ -739,8 +746,9 @@ public class X509Certificate {
         if (tbsEnd < 0) { return null; }
         X509Certificate cert = new X509Certificate();
         cert.rawDer = der; cert.rawDerLen = len;
-        cert.tbs = new byte[tbsEnd - tbsStart];
-        Buffer.BlockCopy(der, tbsStart, cert.tbs, 0, cert.tbs.Length);
+        byte[] tbsBuf = new byte[tbsEnd - tbsStart];
+        Buffer.BlockCopy(der, tbsStart, tbsBuf, 0, tbsBuf.Length);
+        cert.tbs = tbsBuf;
         int versionEnd = Tlv(der, tbsEnd, p, 160);
         if (versionEnd < 0) { return null; }
         int verIntEnd = Tlv(der, versionEnd, p, 2);
@@ -773,8 +781,9 @@ public class X509Certificate {
         int spkiEnd = Tlv(der, tbsEnd, p, 48);
         if (spkiEnd < 0) { return null; }
         cert.spkiLen = spkiEnd - spkiStart;
-        cert.spki = new byte[cert.spkiLen];
-        Buffer.BlockCopy(der, spkiStart, cert.spki, 0, cert.spkiLen);
+        byte[] spkiBuf = new byte[cert.spkiLen];
+        Buffer.BlockCopy(der, spkiStart, spkiBuf, 0, cert.spkiLen);
+        cert.spki = spkiBuf;
         int algEnd = Tlv(der, spkiEnd, p, 48);
         if (algEnd < 0) { return null; }
         int algOidEnd = Tlv(der, algEnd, p, 6);
@@ -820,20 +829,24 @@ public class X509Certificate {
                 byte[] point = new byte[65];
                 Buffer.BlockCopy(der, p[0], point, 0, 65);
                 if (!Ecdsa.ValidPublicKey(point, 65)) { return null; }
-                cert.ecX = new byte[32];
-                cert.ecY = new byte[32];
-                Buffer.BlockCopy(point, 1, cert.ecX, 0, 32);
-                Buffer.BlockCopy(point, 33, cert.ecY, 0, 32);
+                byte[] ecXBuf = new byte[32];
+                byte[] ecYBuf = new byte[32];
+                Buffer.BlockCopy(point, 1, ecXBuf, 0, 32);
+                Buffer.BlockCopy(point, 33, ecYBuf, 0, 32);
+                cert.ecX = ecXBuf;
+                cert.ecY = ecYBuf;
             } else if (cert.ecCurve == 384) {
                 // Uncompressed P-384 point: 0x04 || X(48) || Y(48).
                 if (bitsEnd - p[0] != 97 || (der[p[0]] & 255) != 4) { return null; }
                 byte[] point = new byte[97];
                 Buffer.BlockCopy(der, p[0], point, 0, 97);
                 if (!Ecdsa.ValidPublicKeyP384(point, 97)) { return null; }
-                cert.ecX = new byte[48];
-                cert.ecY = new byte[48];
-                Buffer.BlockCopy(point, 1, cert.ecX, 0, 48);
-                Buffer.BlockCopy(point, 49, cert.ecY, 0, 48);
+                byte[] ecXBuf = new byte[48];
+                byte[] ecYBuf = new byte[48];
+                Buffer.BlockCopy(point, 1, ecXBuf, 0, 48);
+                Buffer.BlockCopy(point, 49, ecYBuf, 0, 48);
+                cert.ecX = ecXBuf;
+                cert.ecY = ecYBuf;
             } else {
                 return null;
             }
@@ -853,8 +866,9 @@ public class X509Certificate {
             cert.rsaNLen = nEnd - nStart;
             // TLS 拒绝 < 2048-bit（256 字节）弱 RSA 公钥，且要求满足 RSA 公钥数学不变量。
             if (cert.rsaNLen < 256 || cert.rsaNLen > 512) { return null; }
-            cert.rsaN = new byte[cert.rsaNLen];
-            Buffer.BlockCopy(der, nStart, cert.rsaN, 0, cert.rsaNLen);
+            byte[] rsaNBuf = new byte[cert.rsaNLen];
+            Buffer.BlockCopy(der, nStart, rsaNBuf, 0, cert.rsaNLen);
+            cert.rsaN = rsaNBuf;
             p[0] = nEnd;
             int eEnd = Tlv(der, keyEnd, p, 2);
             if (eEnd != keyEnd || eEnd <= p[0]) { return null; }
@@ -866,9 +880,10 @@ public class X509Certificate {
             }
             cert.rsaELen = eEnd - eStart;
             if (cert.rsaELen < 1 || cert.rsaELen > 8) { return null; }
-            cert.rsaE = new byte[cert.rsaELen];
-            Buffer.BlockCopy(der, eStart, cert.rsaE, 0, cert.rsaELen);
-            if (!Rsa.IsValidPublicKey(cert.rsaN, cert.rsaNLen, cert.rsaE, cert.rsaELen)) { return null; }
+            byte[] rsaEBuf = new byte[cert.rsaELen];
+            Buffer.BlockCopy(der, eStart, rsaEBuf, 0, cert.rsaELen);
+            cert.rsaE = rsaEBuf;
+            if (!Rsa.IsValidPublicKey(rsaNBuf, cert.rsaNLen, rsaEBuf, cert.rsaELen)) { return null; }
             p[0] = spkiEnd;
         }
         int exEnd = Tlv(der, tbsEnd, p, 163);
@@ -998,8 +1013,9 @@ public class X509Certificate {
         if (!SigAlgorithm(der, certEnd, p, outerAlg) || outerAlg[0] != cert.sigAlg) { return null; }
         int sigEnd = Tlv(der, certEnd, p, 3);
         if (sigEnd != certEnd || sigEnd - p[0] < 2 || (der[p[0]] & 255) != 0) { return null; }
-        cert.signature = new byte[sigEnd - p[0] - 1];
-        Buffer.BlockCopy(der, p[0] + 1, cert.signature, 0, cert.signature.Length);
+        byte[] sigBuf = new byte[sigEnd - p[0] - 1];
+        Buffer.BlockCopy(der, p[0] + 1, sigBuf, 0, sigBuf.Length);
+        cert.signature = sigBuf;
         cert.issuerCN = SafeCommonName(der, cert.issuerNameStart, cert.issuerNameLen);
         cert.subjectCN = SafeCommonName(der, cert.subjectNameStart, cert.subjectNameLen);
         cert.issuer = "/CN=" + cert.issuerCN;
@@ -1035,81 +1051,106 @@ public class X509Certificate {
     }
 
     public bool VerifySignedBy(X509Certificate issuerCert) {
-        if (issuerCert == null || this.tbs == null || this.signature == null
+        byte[]? myTbs = this.tbs;
+        byte[]? mySig = this.signature;
+        byte[]? myDer = this.rawDer;
+        if (issuerCert == null || myTbs == null || mySig == null || myDer == null
             || this.issuerNameLen != issuerCert.subjectNameLen) { return false; }
+        byte[]? issDer = issuerCert.rawDer;
+        if (issDer == null) { return false; }
         for (int i = 0; i < this.issuerNameLen; i = i + 1) {
-            if ((this.rawDer[this.issuerNameStart + i] & 255) != (issuerCert.rawDer[issuerCert.subjectNameStart + i] & 255)) { return false; }
+            if ((myDer[this.issuerNameStart + i] & 255) != (issDer[issuerCert.subjectNameStart + i] & 255)) { return false; }
         }
         if (this.sigAlg == SigAlgEcdsaSha256) {
-            if (!issuerCert.hasEcKey) { return false; }
-            return Ecdsa.VerifySha256(this.tbs.ToStr(0, this.tbs.Length), this.tbs.Length,
-                this.signature, this.signature.Length, issuerCert.ecX, issuerCert.ecY);
+            byte[]? issEcX = issuerCert.ecX;
+            byte[]? issEcY = issuerCert.ecY;
+            if (!issuerCert.hasEcKey || issEcX == null || issEcY == null) { return false; }
+            return Ecdsa.VerifySha256(myTbs.ToStr(0, myTbs.Length), myTbs.Length,
+                mySig, mySig.Length, issEcX, issEcY);
         }
         if (this.sigAlg == SigAlgEcdsaSha384) {
-            if (!issuerCert.hasEcKey) { return false; }
-            return Ecdsa.VerifySha384(this.tbs.ToStr(0, this.tbs.Length), this.tbs.Length,
-                this.signature, this.signature.Length, issuerCert.ecX, issuerCert.ecY);
+            byte[]? issEcX = issuerCert.ecX;
+            byte[]? issEcY = issuerCert.ecY;
+            if (!issuerCert.hasEcKey || issEcX == null || issEcY == null) { return false; }
+            return Ecdsa.VerifySha384(myTbs.ToStr(0, myTbs.Length), myTbs.Length,
+                mySig, mySig.Length, issEcX, issEcY);
         }
         if (this.sigAlg == SigAlgEcdsaSha512) {
-            if (!issuerCert.hasEcKey) { return false; }
-            return Ecdsa.VerifySha512(this.tbs.ToStr(0, this.tbs.Length), this.tbs.Length,
-                this.signature, this.signature.Length, issuerCert.ecX, issuerCert.ecY);
+            byte[]? issEcX = issuerCert.ecX;
+            byte[]? issEcY = issuerCert.ecY;
+            if (!issuerCert.hasEcKey || issEcX == null || issEcY == null) { return false; }
+            return Ecdsa.VerifySha512(myTbs.ToStr(0, myTbs.Length), myTbs.Length,
+                mySig, mySig.Length, issEcX, issEcY);
         }
-        if (issuerCert.rsaN == null || this.signature.Length != issuerCert.rsaNLen) { return false; }
+        byte[]? issRsaN = issuerCert.rsaN;
+        byte[]? issRsaE = issuerCert.rsaE;
+        if (issRsaN == null || issRsaE == null || mySig.Length != issuerCert.rsaNLen) { return false; }
         if (this.sigAlg == SigAlgSha256Rsa) {
-            return Rsa.VerifyPkcs1Sha256(this.tbs, this.tbs.Length, this.signature,
-                issuerCert.rsaN, issuerCert.rsaNLen, issuerCert.rsaE, issuerCert.rsaELen);
+            return Rsa.VerifyPkcs1Sha256(myTbs, myTbs.Length, mySig,
+                issRsaN, issuerCert.rsaNLen, issRsaE, issuerCert.rsaELen);
         }
         if (this.sigAlg == SigAlgSha384Rsa) {
-            return Rsa.VerifyPkcs1Sha384(this.tbs, this.tbs.Length, this.signature,
-                issuerCert.rsaN, issuerCert.rsaNLen, issuerCert.rsaE, issuerCert.rsaELen);
+            return Rsa.VerifyPkcs1Sha384(myTbs, myTbs.Length, mySig,
+                issRsaN, issuerCert.rsaNLen, issRsaE, issuerCert.rsaELen);
         }
         if (this.sigAlg == SigAlgSha512Rsa) {
-            return Rsa.VerifyPkcs1Sha512(this.tbs, this.tbs.Length, this.signature,
-                issuerCert.rsaN, issuerCert.rsaNLen, issuerCert.rsaE, issuerCert.rsaELen);
+            return Rsa.VerifyPkcs1Sha512(myTbs, myTbs.Length, mySig,
+                issRsaN, issuerCert.rsaNLen, issRsaE, issuerCert.rsaELen);
         }
         if (this.sigAlg == SigAlgSha1Rsa) {
             // 仅允许受信任自签根 CA 携带 sha1WithRSAEncryption（如历史根 GlobalSign Root CA）；
             // 叶子与中间证书一律拒绝 SHA-1 降级签名。
             if (issuerCert != this) { return false; }
-            return Rsa.VerifyPkcs1Sha1(this.tbs, this.tbs.Length, this.signature,
-                issuerCert.rsaN, issuerCert.rsaNLen, issuerCert.rsaE, issuerCert.rsaELen);
+            return Rsa.VerifyPkcs1Sha1(myTbs, myTbs.Length, mySig,
+                issRsaN, issuerCert.rsaNLen, issRsaE, issuerCert.rsaELen);
         }
         // ECDSA-SHA1/384/512 尚无对应验签原语，一律拒绝（闭锁）。
         return false;
     }
 
     public bool VerifyHandshakeSignature(byte[] data, byte[] sig) {
-        if (data == null || sig == null || this.rsaN == null || sig.Length != this.rsaNLen) { return false; }
-        return Rsa.VerifyPkcs1Sha256(data, data.Length, sig, this.rsaN, this.rsaNLen, this.rsaE, this.rsaELen);
+        byte[]? n = this.rsaN;
+        byte[]? e = this.rsaE;
+        if (data == null || sig == null || n == null || e == null || sig.Length != this.rsaNLen) { return false; }
+        return Rsa.VerifyPkcs1Sha256(data, data.Length, sig, n, this.rsaNLen, e, this.rsaELen);
     }
 
     public bool VerifyRsaPkcs1Sha384(byte[] data, byte[] sig) {
-        if (data == null || sig == null || this.rsaN == null || sig.Length != this.rsaNLen) { return false; }
-        return Rsa.VerifyPkcs1Sha384(data, data.Length, sig, this.rsaN, this.rsaNLen, this.rsaE, this.rsaELen);
+        byte[]? n = this.rsaN;
+        byte[]? e = this.rsaE;
+        if (data == null || sig == null || n == null || e == null || sig.Length != this.rsaNLen) { return false; }
+        return Rsa.VerifyPkcs1Sha384(data, data.Length, sig, n, this.rsaNLen, e, this.rsaELen);
     }
 
     public bool VerifyRsaPkcs1Sha512(byte[] data, byte[] sig) {
-        if (data == null || sig == null || this.rsaN == null || sig.Length != this.rsaNLen) { return false; }
-        return Rsa.VerifyPkcs1Sha512(data, data.Length, sig, this.rsaN, this.rsaNLen, this.rsaE, this.rsaELen);
+        byte[]? n = this.rsaN;
+        byte[]? e = this.rsaE;
+        if (data == null || sig == null || n == null || e == null || sig.Length != this.rsaNLen) { return false; }
+        return Rsa.VerifyPkcs1Sha512(data, data.Length, sig, n, this.rsaNLen, e, this.rsaELen);
     }
 
     public bool VerifyEcdsaSha256(byte[] data, byte[] sig) {
-        if (data == null || sig == null || !this.hasEcKey) { return false; }
-        return Ecdsa.VerifySha256(data.ToStr(0, data.Length), data.Length, sig, sig.Length, this.ecX, this.ecY);
+        byte[]? x = this.ecX;
+        byte[]? y = this.ecY;
+        if (data == null || sig == null || !this.hasEcKey || x == null || y == null) { return false; }
+        return Ecdsa.VerifySha256(data.ToStr(0, data.Length), data.Length, sig, sig.Length, x, y);
     }
 
     public bool VerifyEcdsaSha384(byte[] data, byte[] sig) {
-        if (data == null || sig == null || !this.hasEcKey) { return false; }
-        return Ecdsa.VerifySha384(data.ToStr(0, data.Length), data.Length, sig, sig.Length, this.ecX, this.ecY);
+        byte[]? x = this.ecX;
+        byte[]? y = this.ecY;
+        if (data == null || sig == null || !this.hasEcKey || x == null || y == null) { return false; }
+        return Ecdsa.VerifySha384(data.ToStr(0, data.Length), data.Length, sig, sig.Length, x, y);
     }
 
     private bool verifyPssHash(byte[] data, byte[] sig, int hashLen, int mgfAlgo) {
-        if (data == null || sig == null || this.rsaN == null || sig.Length != this.rsaNLen
-            || this.rsaNLen < hashLen * 2 + 2 || (this.rsaN[0] & 255) < 128
-            || !Rsa.IsValidPublicKey(this.rsaN, this.rsaNLen, this.rsaE, this.rsaELen)) { return false; }
-        if (!Rsa.BytesLessThan(sig, this.rsaN, this.rsaNLen)) { return false; }
-        byte[] em = Rsa.ModExp(sig, sig.Length, this.rsaN, this.rsaNLen, this.rsaE, this.rsaELen);
+        byte[]? n = this.rsaN;
+        byte[]? e = this.rsaE;
+        if (data == null || sig == null || n == null || e == null || sig.Length != this.rsaNLen
+            || this.rsaNLen < hashLen * 2 + 2 || (n[0] & 255) < 128
+            || !Rsa.IsValidPublicKey(n, this.rsaNLen, e, this.rsaELen)) { return false; }
+        if (!Rsa.BytesLessThan(sig, n, this.rsaNLen)) { return false; }
+        byte[]? em = Rsa.ModExp(sig, sig.Length, n, this.rsaNLen, e, this.rsaELen);
         if (em == null) { return false; }
         int dbLen = em.Length - hashLen - 1;
         if (dbLen < hashLen + 1 || (em[em.Length - 1] & 255) != 188 || (em[0] & 128) != 0) { return false; }
@@ -1153,27 +1194,33 @@ public class X509Certificate {
     public bool CanServeTls() { return (!this.hasKeyUsage || this.digitalSignature) && (!this.hasEku || this.serverAuth); }
     public bool CanSignClientCertificates() { return this.isCa && (!this.hasKeyUsage || this.keyCertSign) && (!this.hasEku || this.clientAuth); }
     public bool CanAuthClient() { return (!this.hasKeyUsage || this.digitalSignature) && (!this.hasEku || this.clientAuth); }
-    public bool PublicKeyMatches(RsaKey rsa, EcKey ec) {
+    public bool PublicKeyMatches(RsaKey? rsa, EcKey? ec) {
         if (this.hasEcKey) {
-            if (ec == null || this.ecCurve != 256 || this.ecX == null || this.ecY == null) { return false; }
-            byte[] pub = ec.PublicKey();
+            byte[]? x = this.ecX;
+            byte[]? y = this.ecY;
+            if (ec == null || this.ecCurve != 256 || x == null || y == null) { return false; }
+            byte[]? pub = ec.PublicKey();
             if (pub == null || pub.Length != 65 || (pub[0] & 255) != 4) { return false; }
             for (int i = 0; i < 32; i = i + 1) {
-                if ((pub[1 + i] & 255) != (this.ecX[i] & 255)) { return false; }
-                if ((pub[33 + i] & 255) != (this.ecY[i] & 255)) { return false; }
+                if ((pub[1 + i] & 255) != (x[i] & 255)) { return false; }
+                if ((pub[33 + i] & 255) != (y[i] & 255)) { return false; }
             }
             return true;
         }
-        if (rsa == null || !rsa.HasPrivateKey() || this.rsaN == null || this.rsaE == null
-            || rsa.modulus == null || rsa.publicExponent == null
+        byte[]? n = this.rsaN;
+        byte[]? e = this.rsaE;
+        if (rsa == null || !rsa.HasPrivateKey() || n == null || e == null) { return false; }
+        byte[]? rMod = rsa.modulus;
+        byte[]? rExp = rsa.publicExponent;
+        if (rMod == null || rExp == null
             || this.rsaNLen != rsa.modulusLength || this.rsaELen != rsa.publicExponentLength) {
             return false;
         }
         for (int i = 0; i < this.rsaNLen; i = i + 1) {
-            if ((this.rsaN[i] & 255) != (rsa.modulus[i] & 255)) { return false; }
+            if ((n[i] & 255) != (rMod[i] & 255)) { return false; }
         }
         for (int i = 0; i < this.rsaELen; i = i + 1) {
-            if ((this.rsaE[i] & 255) != (rsa.publicExponent[i] & 255)) { return false; }
+            if ((e[i] & 255) != (rExp[i] & 255)) { return false; }
         }
         return true;
     }
@@ -1189,9 +1236,9 @@ public class X509Certificate {
     public bool SigIsEcdsa() { return this.sigIsEcdsa; }
 
     // 从 DER 字节数组解析 X.509 证书。
-    public static X509Certificate Parse(byte[] der, int len) { return ParseForTls(der, len); }
+    public static X509Certificate? Parse(byte[] der, int len) { return ParseForTls(der, len); }
 
-    public static X509Certificate ParseDisplay(byte[] der, int len) {
+    public static X509Certificate? ParseDisplay(byte[] der, int len) {
         if (der == null || len < 32 || len > der.Length) { return null; }
         List<int> p = new List<int>(); p.Add(0);
 
@@ -1202,8 +1249,9 @@ public class X509Certificate {
         if (tbsEnd < 0) { return null; }
 
         X509Certificate cert = new X509Certificate();
-        cert.rawDer = new byte[len];
-        Buffer.BlockCopy(der, 0, cert.rawDer, 0, len);
+        byte[] rawBuf = new byte[len];
+        Buffer.BlockCopy(der, 0, rawBuf, 0, len);
+        cert.rawDer = rawBuf;
         cert.rawDerLen = len;
 
         // version [0] EXPLICIT
@@ -1253,8 +1301,9 @@ public class X509Certificate {
         int spkiEnd = Tlv(der, tbsEnd, p, 48);
         if (spkiEnd < 0 || spkiEnd <= spkiStart || spkiEnd > tbsEnd) { return null; }
         cert.spkiLen = spkiEnd - spkiStart;
-        cert.spki = new byte[cert.spkiLen];
-        Buffer.BlockCopy(der, spkiStart, cert.spki, 0, cert.spkiLen);
+        byte[] spkiBuf = new byte[cert.spkiLen];
+        Buffer.BlockCopy(der, spkiStart, spkiBuf, 0, cert.spkiLen);
+        cert.spki = spkiBuf;
         p[0] = spkiEnd;
 
         // extensions [3] EXPLICIT
@@ -1308,7 +1357,7 @@ public class X509Certificate {
     }
 
     // 从 PEM 格式字符串加载并解析 X.509 证书。
-    public static X509Certificate FromPem(string pem) {
+    public static X509Certificate? FromPem(string pem) {
         if (pem == null || pem.Length == 0) { return null; }
         int begin = pem.IndexOf("-----BEGIN CERTIFICATE-----");
         if (begin < 0) { begin = pem.IndexOf("-----BEGIN X509 CERTIFICATE-----"); }
@@ -1335,7 +1384,7 @@ public class X509Certificate {
             clean.Append(pem.Substring(start, end - start));
         }
         List<int> outLen = new List<int>(); outLen.Add(0);
-        byte[] der = Base64.Decode(clean.ToString(), outLen);
+        byte[]? der = Base64.Decode(clean.ToString(), outLen);
         if (der == null || outLen[0] <= 0) { return null; }
         return X509Certificate.Parse(der, outLen[0]);
     }
@@ -1343,7 +1392,7 @@ public class X509Certificate {
     public const long MaxPemFileBytes = 16777216L;
 
     // 从 PEM 文件读取并解析 X.509 证书。
-    public static X509Certificate FromPemFile(string path) {
+    public static X509Certificate? FromPemFile(string path) {
         if (path == null || path == "" || !File.Exists(path)) { return null; }
         if (File.zan_embed_has(path) == 0) {
             long sz = File.GetSize64(path);

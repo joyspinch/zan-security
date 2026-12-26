@@ -6,14 +6,14 @@ namespace Zan.Security.Cryptography;
 // 为 Rsa 原语提供可复用的 PEM/DER 解码层，供签名 HTTP 协议和数据库客户端使用。
 public class RsaKey {
 
-    public byte[] modulus;
-    public byte[] publicExponent;
-    public byte[] privateExponent;
-    public byte[] prime1;
-    public byte[] prime2;
-    public byte[] exponent1;
-    public byte[] exponent2;
-    public byte[] coefficient;
+    public byte[]? modulus;
+    public byte[]? publicExponent;
+    public byte[]? privateExponent;
+    public byte[]? prime1;
+    public byte[]? prime2;
+    public byte[]? exponent1;
+    public byte[]? exponent2;
+    public byte[]? coefficient;
     public int modulusLength;
     public int publicExponentLength;
     public int privateExponentLength;
@@ -68,7 +68,7 @@ public class RsaKey {
 
     // 剥掉 PEM 封装（BEGIN/END 行与软换行）后按 Base64 解码为精确长度的 DER；
     // 找不到 PEM 边界或解码失败时返回 null 且 outLen[0] = 0。
-    public static byte[] PemToDer(string pem, List<int> outLen) {
+    public static byte[]? PemToDer(string pem, List<int> outLen) {
         if (outLen == null || outLen.Count == 0) { return null; }
         if (pem == null) { outLen[0] = 0; return null; }
         int begin = RsaKey.Find(pem, "-----BEGIN", 0);
@@ -96,7 +96,7 @@ public class RsaKey {
         if (start < end) {
             clean.Append(pem.Substring(start, end - start));
         }
-        byte[] raw = Base64.Decode(clean.ToString(), outLen);
+        byte[]? raw = Base64.Decode(clean.ToString(), outLen);
         int n = outLen[0];
         if (raw == null || n <= 0 || n > raw.Length) {
             outLen[0] = 0;
@@ -148,7 +148,7 @@ public class RsaKey {
     }
 
     // 读 DER INTEGER，去掉前导 0x00 符号字节；非 INTEGER 或越界返回 null。
-    internal static byte[] ReadIntegerSafe(string der, List<int> cursor, List<int> outLen) {
+    internal static byte[]? ReadIntegerSafe(string der, List<int> cursor, List<int> outLen) {
         if (der == null || cursor == null || cursor.Count == 0 || outLen == null || outLen.Count == 0) {
             if (outLen != null && outLen.Count > 0) { outLen[0] = 0; }
             return null;
@@ -178,23 +178,26 @@ public class RsaKey {
 
     // 解析 PKCS#1 RSAPrivateKey（包含 version/n/e/d 及 CRT 分量 p/q/dp/dq/qinv）。
     // 结构不符返回 null。
-    private static RsaKey ParsePkcs1Private(string der, int offset) {
+    private static RsaKey? ParsePkcs1Private(string der, int offset) {
         List<int> c = new List<int>(); c.Add(offset);
         if (RsaKey.Enter(der, c, 48) < 0) { return null; }
         List<int> len = new List<int>(); len.Add(0);
-        byte[] version = RsaKey.ReadIntegerSafe(der, c, len);
+        byte[]? version = RsaKey.ReadIntegerSafe(der, c, len);
         if (version == null) { return null; }
         RsaKey key = new RsaKey();
-        key.modulus = RsaKey.ReadIntegerSafe(der, c, len);
+        byte[]? mod = RsaKey.ReadIntegerSafe(der, c, len);
+        key.modulus = mod;
         key.modulusLength = len[0];
-        key.publicExponent = RsaKey.ReadIntegerSafe(der, c, len);
+        byte[]? pubE = RsaKey.ReadIntegerSafe(der, c, len);
+        key.publicExponent = pubE;
         key.publicExponentLength = len[0];
-        key.privateExponent = RsaKey.ReadIntegerSafe(der, c, len);
+        byte[]? privE = RsaKey.ReadIntegerSafe(der, c, len);
+        key.privateExponent = privE;
         key.privateExponentLength = len[0];
-        if (key.modulus == null || key.publicExponent == null
-            || key.privateExponent == null
-            || !Rsa.IsValidPublicKey(key.modulus, key.modulusLength,
-                key.publicExponent, key.publicExponentLength)) { return null; }
+        if (mod == null || pubE == null
+            || privE == null
+            || !Rsa.IsValidPublicKey(mod, key.modulusLength,
+                pubE, key.publicExponentLength)) { return null; }
 
         // 解析 CRT 五分量（若存在）
         key.prime1 = RsaKey.ReadIntegerSafe(der, c, len);
@@ -230,7 +233,7 @@ public class RsaKey {
 
     // 解析 SubjectPublicKeyInfo：跳过 AlgorithmIdentifier，取 BIT STRING
     // 内的 PKCS#1 公钥。结构不符或越界返回 null。
-    private static RsaKey ParseSpkiPublic(string der, int offset) {
+    private static RsaKey? ParseSpkiPublic(string der, int offset) {
         List<int> c = new List<int>(); c.Add(offset);
         if (RsaKey.Enter(der, c, 48) < 0) { return null; }
         if (c[0] >= der.Length || (der[c[0]] & 255) != 48) { return null; }
@@ -248,7 +251,7 @@ public class RsaKey {
 
     // 解析 X.509 证书：定位 tbsCertificate 的 SubjectPublicKeyInfo 并取其
     // RSA 公钥。结构不符或越界返回 null。
-    private static RsaKey ParseCertificatePublic(string der) {
+    private static RsaKey? ParseCertificatePublic(string der) {
         List<int> c = new List<int>(); c.Add(0);
         if (RsaKey.Enter(der, c, 48) < 0) { return null; }
         if (RsaKey.Enter(der, c, 48) < 0) { return null; }  // tbsCertificate
@@ -265,31 +268,33 @@ public class RsaKey {
     }
 
     // 解析 PKCS#1 RSAPublicKey（n, e）；结构不符或违反公钥数学不变量返回 null。
-    private static RsaKey ParsePkcs1Public(string der, int offset) {
+    private static RsaKey? ParsePkcs1Public(string der, int offset) {
         List<int> c = new List<int>(); c.Add(offset);
         if (RsaKey.Enter(der, c, 48) < 0) { return null; }
         List<int> len = new List<int>(); len.Add(0);
         RsaKey key = new RsaKey();
-        key.modulus = RsaKey.ReadIntegerSafe(der, c, len);
+        byte[]? mod = RsaKey.ReadIntegerSafe(der, c, len);
+        key.modulus = mod;
         key.modulusLength = len[0];
-        key.publicExponent = RsaKey.ReadIntegerSafe(der, c, len);
+        byte[]? pubE = RsaKey.ReadIntegerSafe(der, c, len);
+        key.publicExponent = pubE;
         key.publicExponentLength = len[0];
-        if (key.modulus == null || key.publicExponent == null
-            || !Rsa.IsValidPublicKey(key.modulus, key.modulusLength,
-                key.publicExponent, key.publicExponentLength)) { return null; }
+        if (mod == null || pubE == null
+            || !Rsa.IsValidPublicKey(mod, key.modulusLength,
+                pubE, key.publicExponentLength)) { return null; }
         return key;
     }
 
     // 从 PEM 私钥加载：支持 PKCS#1（BEGIN RSA PRIVATE KEY）与
     // PKCS#8（BEGIN PRIVATE KEY）。解析失败返回 null。
-    public static RsaKey FromPrivatePem(string pem) {
+    public static RsaKey? FromPrivatePem(string pem) {
         List<int> derLen = new List<int>(); derLen.Add(0);
-        byte[] der = RsaKey.PemToDer(pem, derLen);
+        byte[]? der = RsaKey.PemToDer(pem, derLen);
         if (der == null || derLen[0] < 8) { return null; }
         List<int> c = new List<int>(); c.Add(0);
         if (RsaKey.Enter(der, c, 48) < 0) { return null; }
         List<int> tmp = new List<int>(); tmp.Add(0);
-        byte[] version = RsaKey.ReadIntegerSafe(der, c, tmp);
+        byte[]? version = RsaKey.ReadIntegerSafe(der, c, tmp);
         if (version == null || c[0] >= der.Length) { return null; }
         if ((der[c[0]] & 255) == 2) {
             return RsaKey.ParsePkcs1Private(der, 0);
@@ -308,9 +313,9 @@ public class RsaKey {
     // 从 PEM 公钥加载：支持 SubjectPublicKeyInfo（BEGIN PUBLIC KEY）、
     // PKCS#1 公钥及 X.509 证书（BEGIN CERTIFICATE，取其 SubjectPublicKeyInfo）。
     // 解析失败或非 RSA 密钥返回 null。
-    public static RsaKey FromPublicPem(string pem) {
+    public static RsaKey? FromPublicPem(string pem) {
         List<int> derLen = new List<int>(); derLen.Add(0);
-        byte[] der = RsaKey.PemToDer(pem, derLen);
+        byte[]? der = RsaKey.PemToDer(pem, derLen);
         if (der == null || derLen[0] < 8) { return null; }
         if (RsaKey.Find(pem, "BEGIN CERTIFICATE", 0) >= 0) {
             return RsaKey.ParseCertificatePublic(der);
@@ -325,74 +330,96 @@ public class RsaKey {
 
     // RSA PKCS#1 v1.5 SHA-256 签名，返回原始字节数组。无私钥时返回 null。
     // 当私钥包含 CRT 分量时自动走 4 倍硬件加速模幂。
-    public byte[] SignSha256Raw(string message) {
+    public byte[]? SignSha256Raw(string message) {
         return this.SignSha256Raw(message, message.Length);
     }
 
-    public byte[] SignSha256Raw(string message, int messageLength) {
-        if (!this.HasPrivateKey() || message == null || messageLength < 0) { return null; }
+    public byte[]? SignSha256Raw(string message, int messageLength) {
+        byte[]? mod = this.modulus;
+        byte[]? privE = this.privateExponent;
+        if (!this.HasPrivateKey() || message == null || messageLength < 0 || mod == null || privE == null) { return null; }
         if (this.hasCrt) {
-            return Rsa.SignPkcs1Sha256Crt(message, messageLength,
-                this.modulus, this.modulusLength,
-                this.privateExponent, this.privateExponentLength,
-                this.prime1, this.prime1Length,
-                this.prime2, this.prime2Length,
-                this.exponent1, this.exponent1Length,
-                this.exponent2, this.exponent2Length,
-                this.coefficient, this.coefficientLength);
+            byte[]? p1 = this.prime1;
+            byte[]? p2 = this.prime2;
+            byte[]? e1 = this.exponent1;
+            byte[]? e2 = this.exponent2;
+            byte[]? coeff = this.coefficient;
+            if (p1 != null && p2 != null && e1 != null && e2 != null && coeff != null) {
+                return Rsa.SignPkcs1Sha256Crt(message, messageLength,
+                    mod, this.modulusLength,
+                    privE, this.privateExponentLength,
+                    p1, this.prime1Length,
+                    p2, this.prime2Length,
+                    e1, this.exponent1Length,
+                    e2, this.exponent2Length,
+                    coeff, this.coefficientLength);
+            }
         }
         return Rsa.SignPkcs1Sha256(message, messageLength,
-            this.modulus, this.modulusLength,
-            this.privateExponent, this.privateExponentLength);
+            mod, this.modulusLength,
+            privE, this.privateExponentLength);
     }
 
-    public byte[] SignPssSha256Raw(byte[] message, int messageLength) {
+    public byte[]? SignPssSha256Raw(byte[] message, int messageLength) {
+        byte[]? mod = this.modulus;
+        byte[]? pubE = this.publicExponent;
+        byte[]? privE = this.privateExponent;
         if (!this.HasPrivateKey() || message == null || messageLength < 0 || messageLength > message.Length
-            || this.modulus == null || this.publicExponent == null || this.modulusLength < 66) { return null; }
+            || mod == null || pubE == null || privE == null || this.modulusLength < 66) { return null; }
+        byte[] empty = new byte[0];
+        byte[]? p1 = this.prime1;
+        byte[]? p2 = this.prime2;
+        byte[]? e1 = this.exponent1;
+        byte[]? e2 = this.exponent2;
+        byte[]? coeff = this.coefficient;
         return Rsa.SignPssSha256(message, messageLength,
-            this.modulus, this.modulusLength, this.privateExponent, this.privateExponentLength,
-            this.prime1, this.hasCrt ? this.prime1Length : 0,
-            this.prime2, this.hasCrt ? this.prime2Length : 0,
-            this.exponent1, this.hasCrt ? this.exponent1Length : 0,
-            this.exponent2, this.hasCrt ? this.exponent2Length : 0,
-            this.coefficient, this.hasCrt ? this.coefficientLength : 0,
-            this.publicExponent, this.publicExponentLength);
+            mod, this.modulusLength, privE, this.privateExponentLength,
+            p1 != null ? p1 : empty, this.hasCrt ? this.prime1Length : 0,
+            p2 != null ? p2 : empty, this.hasCrt ? this.prime2Length : 0,
+            e1 != null ? e1 : empty, this.hasCrt ? this.exponent1Length : 0,
+            e2 != null ? e2 : empty, this.hasCrt ? this.exponent2Length : 0,
+            coeff != null ? coeff : empty, this.hasCrt ? this.coefficientLength : 0,
+            pubE, this.publicExponentLength);
     }
 
     // RSA PKCS#1 v1.5 SHA-256 签名，返回 Base64。无私钥时返回空串。
     public string SignSha256(string message) {
         if (!this.HasPrivateKey()) { return ""; }
-        byte[] sig = this.SignSha256Raw(message);
+        byte[]? sig = this.SignSha256Raw(message);
         if (sig == null) { return ""; }
         return Base64.Encode(sig, this.modulusLength);
     }
 
     // 校验 PKCS#1 v1.5 SHA-256 签名（Base64 编码，长度须等于模数长度）。
     public bool VerifySha256(string message, string signatureBase64) {
+        byte[]? mod = this.modulus;
+        byte[]? pubE = this.publicExponent;
         if (message == null || signatureBase64 == null
-            || this.modulus == null || this.publicExponent == null || this.modulusLength <= 0) {
+            || mod == null || pubE == null || this.modulusLength <= 0) {
             return false;
         }
         List<int> sigLen = new List<int>(); sigLen.Add(0);
-        byte[] sig = Base64.Decode(signatureBase64, sigLen);
+        byte[]? sig = Base64.Decode(signatureBase64, sigLen);
         if (sig == null || sigLen[0] != this.modulusLength || sig.Length < this.modulusLength) { return false; }
         return Rsa.VerifyPkcs1Sha256(message, message.Length, sig,
-            this.modulus, this.modulusLength,
-            this.publicExponent, this.publicExponentLength);
+            mod, this.modulusLength,
+            pubE, this.publicExponentLength);
     }
 
     // RSA-OAEP(SHA-1) 公钥加密，返回 Base64 密文（长度=模数长度）。
     // 输出上限约 modLen - 42 字节，超长会失败——常规做法是用本方法
     // 包一个对称密钥再加密正文。
     public string EncryptOaepSha1(string plaintext) {
-        if (plaintext == null || this.modulus == null || this.publicExponent == null || this.modulusLength <= 0) {
+        byte[]? mod = this.modulus;
+        byte[]? pubE = this.publicExponent;
+        if (plaintext == null || mod == null || pubE == null || this.modulusLength <= 0) {
             return "";
         }
         byte[]? seed = RandomNumberGenerator.GetBytes(20);
         if (seed == null || seed.Length < 20) { return ""; }
-        byte[] encrypted = Rsa.EncryptOaep(plaintext, plaintext.Length,
-            this.modulus, this.modulusLength,
-            this.publicExponent, this.publicExponentLength, 1, seed);
+        byte[]? encrypted = Rsa.EncryptOaep(plaintext, plaintext.Length,
+            mod, this.modulusLength,
+            pubE, this.publicExponentLength, 1, seed);
         if (encrypted == null || encrypted.Length < this.modulusLength) { return ""; }
         return Base64.Encode(encrypted, this.modulusLength);
     }

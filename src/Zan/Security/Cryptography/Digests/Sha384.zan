@@ -21,10 +21,10 @@ public class Sha384 {
 
     // 对 len 字节计算 SHA-384，返回 48 字节摘要。
     public static byte[] Hash(string msg, int len) {
-        if (len < 0 || (len > 0 && msg == null)) { return null; }
+        if (len < 0 || (len > 0 && msg == null)) { return new byte[0]; }
         init();
         byte[] state = Sha512.HashCore(msg, len, H0);
-        if (state == null || state.Length < 48) { return null; }
+        if (state == null || state.Length < 48) { return new byte[0]; }
         byte[] outb = new byte[48];
         Buffer.BlockCopy(state, 0, outb, 0, 48);
         return outb;
@@ -37,7 +37,7 @@ public class Sha384 {
         if (len > msg.Length) { len = msg.Length; }
         init();
         byte[] state = Sha512.HashCoreBytes(msg, len, H0);
-        if (state == null || state.Length < 48) { return null; }
+        if (state == null || state.Length < 48) { return new byte[0]; }
         byte[] outb = new byte[48];
         Buffer.BlockCopy(state, 0, outb, 0, 48);
         return outb;

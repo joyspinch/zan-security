@@ -43,14 +43,16 @@ public class Hmac {
     }
 
     // 统一托管核心实现（单块合并工作缓冲 + Vector256 双向量 ipad/opad + 硬件原地摘要，零原始指针）。
-    private static byte[] ComputeCore(int algo, byte[] keyBytes, string keyStr, int keyLen, byte[] msgBytes, string msgStr, int msgLen) {
+    private static byte[] ComputeCore(int algo, byte[]? keyBytes, string? keyStr, int keyLen, byte[]? msgBytes, string? msgStr, int msgLen) {
         if (keyLen < 0) { keyLen = 0; }
         if (msgLen < 0) { msgLen = 0; }
         if (algo == 2) {
             byte[] fastOut = new byte[32];
             if (keyBytes != null || keyLen == 0) {
                 if (msgBytes != null || msgLen == 0) {
-                    if (Buffer.HmacSm3Hardware(keyBytes, 0, keyLen, msgBytes, 0, msgLen, fastOut, 0) >= 0) {
+                    byte[] kb = keyBytes != null ? keyBytes : new byte[0];
+                    byte[] mb = msgBytes != null ? msgBytes : new byte[0];
+                    if (Buffer.HmacSm3Hardware(kb, 0, keyLen, mb, 0, msgLen, fastOut, 0) >= 0) {
                         return fastOut;
                     }
                 }
@@ -65,17 +67,18 @@ public class Hmac {
         int outerLen = 64 + dlen;
         long innerLenL = 64L + (long)msgLen;
         long totalWorkL = (long)outerLen + innerLenL;
-        if (totalWorkL <= 0 || totalWorkL > 2147483591L) { return null; }
+        if (totalWorkL <= 0 || totalWorkL > 2147483591L) { return new byte[0]; }
         int innerLen = (int)innerLenL;
         byte[] work = new byte[(int)totalWorkL];
         if (keyLen > 64) {
+            string ks = keyStr != null ? keyStr : "";
             bool hashed = keyBytes != null
                 ? hashIntoBytes(algo, keyBytes, 0, keyLen, work, 0)
-                : hashIntoString(algo, keyStr, 0, keyLen, work, 0);
+                : hashIntoString(algo, ks, 0, keyLen, work, 0);
             if (!hashed) {
                 byte[] kTmp = new byte[keyLen];
                 if (keyBytes != null) { Buffer.BlockCopy(keyBytes, 0, kTmp, 0, keyLen); }
-                else { Buffer.CopyString(keyStr, 0, kTmp, 0, keyLen); }
+                else { Buffer.CopyString(ks, 0, kTmp, 0, keyLen); }
                 byte[] hk = hashOfBytes(algo, kTmp, keyLen);
                 Buffer.BlockCopy(hk, 0, work, 0, dlen);
                 Buffer.Fill(kTmp, 0, keyLen, 0);
@@ -126,8 +129,8 @@ public class Hmac {
     public static byte[] Compute(int algo, string key, int keyLen, string msg, int msgLen) {
         if (keyLen < 0) { keyLen = 0; }
         if (msgLen < 0) { msgLen = 0; }
-        if (keyLen > 0 && (key == null || keyLen > key.Length)) { return null; }
-        if (msgLen > 0 && (msg == null || msgLen > msg.Length)) { return null; }
+        if (keyLen > 0 && (key == null || keyLen > key.Length)) { return new byte[0]; }
+        if (msgLen > 0 && (msg == null || msgLen > msg.Length)) { return new byte[0]; }
         return ComputeCore(algo, null, key, keyLen, null, msg, msgLen);
     }
 
@@ -151,8 +154,8 @@ public class Hmac {
     public static byte[] Sha256(byte[] key, int keyLen, byte[] msg, int msgLen) {
         if (keyLen < 0) { keyLen = 0; }
         if (msgLen < 0) { msgLen = 0; }
-        if (keyLen > 0 && (key == null || keyLen > key.Length)) { return null; }
-        if (msgLen > 0 && (msg == null || msgLen > msg.Length)) { return null; }
+        if (keyLen > 0 && (key == null || keyLen > key.Length)) { return new byte[0]; }
+        if (msgLen > 0 && (msg == null || msgLen > msg.Length)) { return new byte[0]; }
         return ComputeCore(0, key, null, keyLen, msg, null, msgLen);
     }
 
@@ -173,8 +176,8 @@ public class Hmac {
     public static byte[] Sm3(byte[] key, int keyLen, byte[] msg, int msgLen) {
         if (keyLen < 0) { keyLen = 0; }
         if (msgLen < 0) { msgLen = 0; }
-        if (keyLen > 0 && (key == null || keyLen > key.Length)) { return null; }
-        if (msgLen > 0 && (msg == null || msgLen > msg.Length)) { return null; }
+        if (keyLen > 0 && (key == null || keyLen > key.Length)) { return new byte[0]; }
+        if (msgLen > 0 && (msg == null || msgLen > msg.Length)) { return new byte[0]; }
         byte[] outb = new byte[32];
         if (Buffer.HmacSm3Hardware(key, 0, keyLen, msg, 0, msgLen, outb, 0) >= 0) {
             return outb;

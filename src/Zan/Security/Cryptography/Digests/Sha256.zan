@@ -36,8 +36,8 @@ public class Sha256 {
 
     // 对 len 字节计算 SHA-256，返回 32 字节摘要。
     public static byte[] Hash(string msg, int len) {
-        if (len < 0) { return null; }
-        if (len > 0 && (msg == null || len > msg.Length)) { return null; }
+        if (len < 0) { return new byte[0]; }
+        if (len > 0 && (msg == null || len > msg.Length)) { return new byte[0]; }
         byte[]? hw = Buffer.Sha256Hardware(msg, 0, len);
         if (hw != null) {
             return hw;

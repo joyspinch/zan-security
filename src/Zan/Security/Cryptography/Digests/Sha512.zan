@@ -40,7 +40,7 @@ public class Sha512 {
 
     // 对 msg 的前 len 字节计算 64 字节 SHA-512 摘要。
     public static byte[] Hash(string msg, int len) {
-        if (len < 0 || (len > 0 && msg == null)) { return null; }
+        if (len < 0 || (len > 0 && msg == null)) { return new byte[0]; }
         byte[]? hw = Buffer.Sha512Hardware(msg, 0, len);
         if (hw != null) {
             return hw;
@@ -89,7 +89,7 @@ public class Sha512 {
 
     // 纯 Zan 流式压缩路径（字节数组版，零整消息拷贝）：以给定初始哈希值计算 64 字节 SHA-512 状态。
     internal static byte[] HashCoreBytes(byte[] data, int len, long[] h0) {
-        if (len < 0 || (len > 0 && data == null) || h0 == null || h0.Length < 8) { return null; }
+        if (len < 0 || (len > 0 && data == null) || h0 == null || h0.Length < 8) { return new byte[0]; }
         init();
         long[] kArr = K;
         long[] st = new long[8];
@@ -128,7 +128,7 @@ public class Sha512 {
     // 纯 Zan 流式压缩路径（字符串版，零整消息拷贝）：
     // SHA-384 复用同一压缩函数（初始值不同，输出截取前 48 字节）。
     internal static byte[] HashCore(string msg, int len, long[] h0) {
-        if (len < 0 || (len > 0 && msg == null) || h0 == null || h0.Length < 8) { return null; }
+        if (len < 0 || (len > 0 && msg == null) || h0 == null || h0.Length < 8) { return new byte[0]; }
         init();
         long[] kArr = K;
         long[] st = new long[8];

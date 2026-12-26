@@ -10,7 +10,7 @@ public class Sha1 {
     // 计算 SHA-1；返回 20 字节摘要。
     public static byte[] Hash(string msg, int len) {
         if (len < 0) { len = 0; }
-        if (len > 0 && (msg == null || len > msg.Length)) { return null; }
+        if (len > 0 && (msg == null || len > msg.Length)) { return new byte[0]; }
         byte[]? hw = Buffer.Sha1Hardware(msg, 0, len);
         if (hw != null) {
             return hw;
@@ -31,7 +31,7 @@ public class Sha1 {
 
     // 对字节缓冲区的前 len 字节计算 SHA-1（优先走硬件 SHA-NI/原生路径，回退复用消息扩展表）。
     public static byte[] HashBytes(byte[] data, int len) {
-        if (data == null) { return null; }
+        if (data == null) { return new byte[0]; }
         if (len < 0) { len = 0; }
         if (len > data.Length) { len = data.Length; }
         byte[]? hw = Buffer.Sha1Hardware(data, 0, len);
@@ -53,7 +53,7 @@ public class Sha1 {
 
     // 流式计算文件的 SHA-1（不把文件整体读入内存），返回
     // 20 字节摘要；打开失败返回 null。
-    private static byte[] HashFile(string path) {
+    private static byte[]? HashFile(string path) {
         if (path == null || path.Length == 0) { return null; }
         FileStream? fsOpt = null;
         try {
@@ -98,7 +98,7 @@ public class Sha1 {
 
     // 流式计算文件的 SHA-1 并返回小写十六进制串；失败返回空串。
     public static string HashFileHex(string path) {
-        byte[] d = Sha1.HashFile(path);
+        byte[]? d = Sha1.HashFile(path);
         if (d == null) { return ""; }
         return Sha1.ToHex(d);
     }

@@ -35,7 +35,7 @@ public class Rsa {
     // 原始 RSA：base^exp mod n。返回 k 字节大端序缓冲区，
     // 其中 k = <paramref name="nLen"/>。优先走硬件/运行时 Montgomery 模幂加速，
     // 失败或不支持时平滑回退纯 Zan BigInt。
-    public static byte[] ModExp(string msg, int mLen, string n, int nLen, string exp, int eLen) {
+    public static byte[]? ModExp(string msg, int mLen, string n, int nLen, string exp, int eLen) {
         if (msg == null || n == null || exp == null
             || mLen < 0 || nLen <= 0 || eLen <= 0
             || mLen > msg.Length || nLen > n.Length || eLen > exp.Length) {
@@ -131,7 +131,7 @@ public class Rsa {
     // 提供 hLen 个全新随机字节。label 为空。返回 k 字节密文；
     // 若消息对 k 而言过长（mLen &gt; k - 2*hLen - 2）或 k 过小
     // （k &lt; 2*hLen + 2），返回 null，绝不写入越界。
-    public static byte[] EncryptOaep(string msg, int mLen, string n, int k, string e, int eLen, int algo, string seed) {
+    public static byte[]? EncryptOaep(string msg, int mLen, string n, int k, string e, int eLen, int algo, string seed) {
         int hl = hLen(algo);
         // RFC 8017 §7.1.1 步骤 1 的长度约束：k >= 2*hLen + 2，且
         // mLen <= k - 2*hLen - 2。否则 dbLen/psEnd 会变负导致越界写。
@@ -171,11 +171,11 @@ public class Rsa {
     // <paramref name="outLen"/>[0] 接收其长度，编码结构非法（Y!=0、
     // lHash 不符、缺 0x01 分隔符、k 过小）时为 -1。所有失败路径走
     // 同一条返回，不因错误位置不同而泄露 padding oracle。
-    public static byte[] DecryptOaep(string cph, string n, int k, string d, int dLen, int algo, List<int> outLen) {
+    public static byte[]? DecryptOaep(string cph, string n, int k, string d, int dLen, int algo, List<int> outLen) {
         if (outLen == null || outLen.Count == 0) { return null; }
         int hl = hLen(algo);
         if (k < 2 * hl + 2) { outLen[0] = -1; return null; }
-        byte[] em = ModExp(cph, k, n, k, d, dLen);
+        byte[]? em = ModExp(cph, k, n, k, d, dLen);
         if (em == null) { outLen[0] = -1; return null; }
         int dbLen = k - hl - 1;
         byte[] maskedSeed = new byte[hl];
@@ -231,7 +231,7 @@ public class Rsa {
     // RSA PKCS#1 v1.5 type-2 加密。<paramref name="rnd"/> 提供
     // 填充串所需的 (k - mLen - 3) 个非零随机字节。若消息过长
     // （mLen &gt; k - 11）或随机数不足，返回 null。
-    public static byte[] EncryptPkcs1(string msg, int mLen, string n, int k, string e, int eLen, string rnd) {
+    public static byte[]? EncryptPkcs1(string msg, int mLen, string n, int k, string e, int eLen, string rnd) {
         if (k < 11 || mLen < 0 || mLen > k - 11) { return null; }
         int psLen = k - mLen - 3;
         if (rnd == null || rnd.Length < psLen || n == null || n.Length < k
@@ -255,10 +255,10 @@ public class Rsa {
     // （0x00 0x02）、0x00 分隔符存在性、PS 长度下限全部扫满缓冲区
     // 以累积差汇合，不因字节值提前退出（防 Bleichenbacher 填充
     // oracle 的时序侧）。
-    public static byte[] DecryptPkcs1(string cph, string n, int k, string d, int dLen, List<int> outLen) {
+    public static byte[]? DecryptPkcs1(string cph, string n, int k, string d, int dLen, List<int> outLen) {
         if (outLen == null || outLen.Count == 0) { return null; }
         if (k < 11) { outLen[0] = -1; return null; }
-        byte[] em = ModExp(cph, k, n, k, d, dLen);
+        byte[]? em = ModExp(cph, k, n, k, d, dLen);
         if (em == null) { outLen[0] = -1; return null; }
         int mlen = -1;
         byte[] outb = new byte[k];
@@ -328,7 +328,7 @@ public class Rsa {
 
     // 将摘要与 DigestInfo 前缀按 EMSA-PKCS1-v1_5 编码为 k 字节
     // （0x00 || 0x01 || PS || 0x00 || DigestInfo || H）。
-    private static byte[] emsaPkcs1Digest(byte[] h, byte[] di, int k) {
+    private static byte[]? emsaPkcs1Digest(byte[] h, byte[] di, int k) {
         if (h == null || di == null || k <= 0) { return null; }
         int tLen = di.Length + h.Length;
         if (k < tLen + 11) { return null; }
@@ -344,21 +344,21 @@ public class Rsa {
     }
 
     // 将 SHA-256(msg) 按 EMSA-PKCS1-v1_5 编码为 k 字节
-    private static byte[] emsaPkcs1Sha256(string msg, int mLen, int k) {
+    private static byte[]? emsaPkcs1Sha256(string msg, int mLen, int k) {
         return emsaPkcs1Digest(Sha256.Hash(msg, mLen), sha256DigestInfo(), k);
     }
 
     // 对 SHA-256(msg) 计算 RSASSA-PKCS1-v1_5 签名。返回
     // k 字节的签名（k = 模数字节数）。
-    public static byte[] SignPkcs1Sha256(string msg, int mLen, string n, int k, string d, int dLen) {
-        byte[] em = emsaPkcs1Sha256(msg, mLen, k);
+    public static byte[]? SignPkcs1Sha256(string msg, int mLen, string n, int k, string d, int dLen) {
+        byte[]? em = emsaPkcs1Sha256(msg, mLen, k);
         if (em == null) { return null; }
         return ModExp(em, k, n, k, d, dLen);
     }
 
     // 基于中国剩余定理 (CRT) 加速计算 RSASSA-PKCS1-v1_5 签名。
     // 较传统 2048 位单路模幂获得约 4 倍性能提升。
-    public static byte[] SignPkcs1Sha256Crt(string msg, int mLen,
+    public static byte[]? SignPkcs1Sha256Crt(string msg, int mLen,
                                      string n, int k,
                                      string d, int dLen,
                                      string p, int pLen,
@@ -366,7 +366,7 @@ public class Rsa {
                                      string dp, int dpLen,
                                      string dq, int dqLen,
                                      string qinv, int qinvLen) {
-        byte[] em = emsaPkcs1Sha256(msg, mLen, k);
+        byte[]? em = emsaPkcs1Sha256(msg, mLen, k);
         if (em == null) { return null; }
         if (pLen > 0 && qLen > 0 && dpLen > 0 && dqLen > 0 && qinvLen > 0) {
             byte[] outb = new byte[k];
@@ -382,7 +382,7 @@ public class Rsa {
         return ModExp(em, k, n, k, d, dLen);
     }
 
-    private static byte[] EmsaPssSha256(string msg, int mLen, string n, int k, byte[] salt) {
+    private static byte[]? EmsaPssSha256(string msg, int mLen, string n, int k, byte[] salt) {
         if (msg == null || mLen < 0 || k < 66 || k > 512 || n == null || salt == null || salt.Length != 32) { return null; }
         int first = n[0] & 255;
         if (first == 0) { return null; }
@@ -414,7 +414,7 @@ public class Rsa {
         return em;
     }
 
-    internal static byte[] SignPssSha256(string msg, int mLen, string n, int k, string d, int dLen,
+    internal static byte[]? SignPssSha256(string msg, int mLen, string n, int k, string d, int dLen,
                                 string p, int pLen, string q, int qLen,
                                 string dp, int dpLen, string dq, int dqLen,
                                 string qinv, int qinvLen, string e, int eLen) {
@@ -422,9 +422,9 @@ public class Rsa {
             || !IsValidPublicKey(n, k, e, eLen)) { return null; }
         byte[] salt = new byte[32];
         if (RandomNumberGenerator.Fill(salt, 32) != 32) { return null; }
-        byte[] em = EmsaPssSha256(msg, mLen, n, k, salt);
+        byte[]? em = EmsaPssSha256(msg, mLen, n, k, salt);
         if (em == null) { return null; }
-        byte[] sig = null;
+        byte[]? sig = null;
         if (p != null && q != null && dp != null && dq != null && qinv != null
             && pLen > 0 && qLen > 0 && dpLen > 0 && dqLen > 0 && qinvLen > 0) {
             byte[] crt = new byte[k];
@@ -434,7 +434,7 @@ public class Rsa {
         }
         if (sig == null) { sig = ModExp(em, k, n, k, d, dLen); }
         if (sig == null || sig.Length != k) { return null; }
-        byte[] check = ModExp(sig, k, n, k, e, eLen);
+        byte[]? check = ModExp(sig, k, n, k, e, eLen);
         if (check == null || check.Length != k) { return null; }
         int diff = 0;
         for (int i = 0; i < k; i = i + 1) { diff = diff | ((check[i] & 255) ^ (em[i] & 255)); }
@@ -450,9 +450,9 @@ public class Rsa {
             return false;
         }
         if (!BytesLessThan(sig, n, k)) { return false; }
-        byte[] em2 = ModExp(sig, k, n, k, e, eLen);
+        byte[]? em2 = ModExp(sig, k, n, k, e, eLen);
         if (em2 == null || em2.Length < k) { return false; }
-        byte[] em = emsaPkcs1Sha256(msg, mLen, k);
+        byte[]? em = emsaPkcs1Sha256(msg, mLen, k);
         if (em == null || em.Length < k) { return false; }
         int diff = 0;
         for (int i = 0; i < k; i = i + 1) { diff = diff | ((em[i] & 255) ^ (em2[i] & 255)); }
@@ -468,9 +468,9 @@ public class Rsa {
             return false;
         }
         if (!BytesLessThan(sig, n, k)) { return false; }
-        byte[] em2 = ModExp(sig, k, n, k, e, eLen);
+        byte[]? em2 = ModExp(sig, k, n, k, e, eLen);
         if (em2 == null || em2.Length < k) { return false; }
-        byte[] em = emsaPkcs1Digest(Sha1.Hash(msg, mLen), sha1DigestInfo(), k);
+        byte[]? em = emsaPkcs1Digest(Sha1.Hash(msg, mLen), sha1DigestInfo(), k);
         if (em == null || em.Length < k) { return false; }
         int diff = 0;
         for (int i = 0; i < k; i = i + 1) { diff = diff | ((em[i] & 255) ^ (em2[i] & 255)); }
@@ -486,9 +486,9 @@ public class Rsa {
             return false;
         }
         if (!BytesLessThan(sig, n, k)) { return false; }
-        byte[] em2 = ModExp(sig, k, n, k, e, eLen);
+        byte[]? em2 = ModExp(sig, k, n, k, e, eLen);
         if (em2 == null || em2.Length < k) { return false; }
-        byte[] em = emsaPkcs1Digest(Sha384.Hash(msg, mLen), sha384DigestInfo(), k);
+        byte[]? em = emsaPkcs1Digest(Sha384.Hash(msg, mLen), sha384DigestInfo(), k);
         if (em == null || em.Length < k) { return false; }
         int diff = 0;
         for (int i = 0; i < k; i = i + 1) { diff = diff | ((em[i] & 255) ^ (em2[i] & 255)); }
@@ -504,9 +504,9 @@ public class Rsa {
             return false;
         }
         if (!BytesLessThan(sig, n, k)) { return false; }
-        byte[] em2 = ModExp(sig, k, n, k, e, eLen);
+        byte[]? em2 = ModExp(sig, k, n, k, e, eLen);
         if (em2 == null || em2.Length < k) { return false; }
-        byte[] em = emsaPkcs1Digest(Sha512.Hash(msg, mLen), sha512DigestInfo(), k);
+        byte[]? em = emsaPkcs1Digest(Sha512.Hash(msg, mLen), sha512DigestInfo(), k);
         if (em == null || em.Length < k) { return false; }
         int diff = 0;
         for (int i = 0; i < k; i = i + 1) { diff = diff | ((em[i] & 255) ^ (em2[i] & 255)); }

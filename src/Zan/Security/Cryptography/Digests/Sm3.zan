@@ -355,8 +355,8 @@ public class Sm3 {
 
     // 计算 SM3；返回新分配的 32 字节摘要。
     public static byte[] Hash(string msg, int len) {
-        if (len < 0) { return null; }
-        if (len > 0 && (msg == null || len > msg.Length)) { return null; }
+        if (len < 0) { return new byte[0]; }
+        if (len > 0 && (msg == null || len > msg.Length)) { return new byte[0]; }
         byte[]? hw = Buffer.Sm3Hardware(msg != null ? msg : "", 0, len);
         if (hw != null) {
             return hw;
@@ -368,7 +368,7 @@ public class Sm3 {
 
     // 字节数组零拷贝计算 SM3（直通 Buffer.Sm3Hardware(byte[], ...)，彻底消除隐式转 string 的全量堆复制）。
     public static byte[] Hash(byte[] msg, int offset, int len) {
-        if (len < 0) { return null; }
+        if (len < 0) { return new byte[0]; }
         if (len == 0) {
             byte[]? hwEmpty = Buffer.Sm3Hardware("", 0, 0);
             if (hwEmpty != null) { return hwEmpty; }
@@ -376,7 +376,7 @@ public class Sm3 {
             SoftwareHashStringInto("", 0, 0, emptyOut, 0);
             return emptyOut;
         }
-        if (msg == null || offset < 0 || offset > msg.Length || len > msg.Length - offset) { return null; }
+        if (msg == null || offset < 0 || offset > msg.Length || len > msg.Length - offset) { return new byte[0]; }
         byte[]? hw = Buffer.Sm3Hardware(msg, offset, len);
         if (hw != null) {
             return hw;
@@ -388,10 +388,10 @@ public class Sm3 {
 
     public static byte[] Hash(byte[] msg, int len) {
         if (msg == null || len <= 0) {
-            if (len < 0) { return null; }
+            if (len < 0) { return new byte[0]; }
             return Hash("", 0);
         }
-        if (len > msg.Length) { return null; }
+        if (len > msg.Length) { return new byte[0]; }
         return Hash(msg, 0, len);
     }
 
@@ -430,17 +430,17 @@ public class Sm3 {
     // GM/T 0003.4 / GB/T 32918.4 标准密钥派生函数 KDF(Z, klen)。
     // 完整 32 字节块通过 HashInto 直接写入目标切片，零中间 byte[32] 堆分配。
     public static byte[] Kdf(byte[] z, int zOffset, int zLen, int klen) {
-        if (klen < 0) { return null; }
+        if (klen < 0) { return new byte[0]; }
         byte[] outb = new byte[klen];
         if (klen == 0) { return outb; }
         if (zLen < 0 || (zLen > 0 && (z == null || zOffset < 0 || zOffset > z.Length || zLen > z.Length - zOffset))) {
-            return null;
+            return new byte[0];
         }
         byte[] work = new byte[zLen + 4];
         if (zLen > 0) {
             Buffer.BlockCopy(z, zOffset, work, 0, zLen);
         }
-        byte[] tailDigest = null;
+        byte[]? tailDigest = null;
         int ct = 1;
         int pos = 0;
         while (pos < klen) {
@@ -453,9 +453,10 @@ public class Sm3 {
                 HashInto(work, 0, zLen + 4, outb, pos);
                 pos = pos + 32;
             } else {
-                if (tailDigest == null) { tailDigest = new byte[32]; }
-                HashInto(work, 0, zLen + 4, tailDigest, 0);
-                Buffer.BlockCopy(tailDigest, 0, outb, pos, rem);
+                byte[] td = tailDigest != null ? tailDigest : new byte[32];
+                tailDigest = td;
+                HashInto(work, 0, zLen + 4, td, 0);
+                Buffer.BlockCopy(td, 0, outb, pos, rem);
                 pos = pos + rem;
             }
             ct = ct + 1;

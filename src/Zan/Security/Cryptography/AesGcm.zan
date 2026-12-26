@@ -61,7 +61,7 @@ public class AesGcm {
     }
 
     // GHASH 硬件快路径（PCLMUL/PMULL 流式内核），不可用时返回 null 走纯 Zan 回退。
-    private static List<long> hwGhash(List<long> H, string aad, int aadLen, string data, int dataLen) {
+    private static List<long>? hwGhash(List<long> H, string aad, int aadLen, string data, int dataLen) {
         byte[] hBlk = new byte[16];
         store64(hBlk, 0, H[0]);
         store64(hBlk, 8, H[1]);
@@ -82,7 +82,7 @@ public class AesGcm {
 
     // GHASH：AAD 块、密文块再接长度块，在 GF(2^128) 上逐块累乘 H。
     private static List<long> ghash(List<long> H, string aad, int aadLen, string data, int dataLen) {
-        List<long> hw = hwGhash(H, aad, aadLen, data, dataLen);
+        List<long>? hw = hwGhash(H, aad, aadLen, data, dataLen);
         if (hw != null) { return hw; }
 
         List<long> Y = new List<long>(); Y.Add(0); Y.Add(0);
@@ -195,7 +195,7 @@ public class AesGcm {
     }
 
     // AES-GCM 加密（96 位 IV）。返回与明文等长的密文，16 字节 tag 写入 tagOut；参数非法返回 null。
-    public static byte[] Encrypt(string key, int keyLen, string iv, string aad, int aadLen, string pt, int ptLen, string tagOut) {
+    public static byte[]? Encrypt(string key, int keyLen, string iv, string aad, int aadLen, string pt, int ptLen, string tagOut) {
         if (invalidParams(keyLen, key, iv, aadLen, aad, ptLen, pt, tagOut)) { return null; }
 
         byte[] ct = new byte[ptLen];
@@ -222,7 +222,7 @@ public class AesGcm {
 
     // AES-GCM 解密（96 位 IV）。校验通过返回明文并将 ok[0] 置 -1；
     // 认证失败返回 null 并将 ok[0] 置 0（常数时间校验，绝不产出未认证明文）。
-    public static byte[] Decrypt(string key, int keyLen, string iv, string aad, int aadLen, string ct, int ctLen, string tag, List<int> ok) {
+    public static byte[]? Decrypt(string key, int keyLen, string iv, string aad, int aadLen, string ct, int ctLen, string tag, List<int> ok) {
         if (ok == null || ok.Count == 0) { return null; }
         if (invalidParams(keyLen, key, iv, aadLen, aad, ctLen, ct, tag)) { ok[0] = 0; return null; }
 

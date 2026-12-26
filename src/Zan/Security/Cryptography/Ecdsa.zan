@@ -67,7 +67,7 @@ public class Ecdsa {
 
     // 从 32 字节大端私钥标量派生非压缩公钥 0x04||X||Y（65 字节）。
     // 标量不在 [1, n-1] 时返回 null。
-    public static byte[] PublicKeyOf(byte[] d32) {
+    public static byte[]? PublicKeyOf(byte[] d32) {
         init();
         if (d32 == null || d32.Length != 32) { return null; }
         EcCurveData cd = EcField256.GetCurve(EcField256.CurveP256);
@@ -174,7 +174,7 @@ public class Ecdsa {
     }
 
     // HMAC-SHA256 的 byte[] 便捷封装（消息为若干段一次性拼接）。
-    private static byte[] hmac256(byte[] key, byte[] p1, byte[] p2, byte[] p3, byte[] p4) {
+    private static byte[] hmac256(byte[] key, byte[] p1, byte[]? p2, byte[]? p3, byte[]? p4) {
         int l1 = p1.Length;
         int l2 = p2 == null ? 0 : p2.Length;
         int l3 = p3 == null ? 0 : p3.Length;
@@ -183,14 +183,14 @@ public class Ecdsa {
         byte[] msg = new byte[total];
         int pos = 0;
         if (l1 > 0) { Buffer.BlockCopy(p1, 0, msg, pos, l1); pos = pos + l1; }
-        if (l2 > 0) { Buffer.BlockCopy(p2, 0, msg, pos, l2); pos = pos + l2; }
-        if (l3 > 0) { Buffer.BlockCopy(p3, 0, msg, pos, l3); pos = pos + l3; }
-        if (l4 > 0) { Buffer.BlockCopy(p4, 0, msg, pos, l4); }
+        if (p2 != null && l2 > 0) { Buffer.BlockCopy(p2, 0, msg, pos, l2); pos = pos + l2; }
+        if (p3 != null && l3 > 0) { Buffer.BlockCopy(p3, 0, msg, pos, l3); pos = pos + l3; }
+        if (p4 != null && l4 > 0) { Buffer.BlockCopy(p4, 0, msg, pos, l4); }
         return Hmac.Compute(Hmac.SHA256, key.ToStr(0, key.Length), key.Length, msg.ToStr(0, total), total);
     }
 
     // RFC 6979（HMAC-SHA256）确定性 nonce 直接完成 ECDSA-P256-SHA256 签名。
-    public static byte[] SignSha256Det(string msg, int msgLen, byte[] d32, List<int> outLen) {
+    public static byte[]? SignSha256Det(string msg, int msgLen, byte[] d32, List<int> outLen) {
         init();
         if (d32 == null || d32.Length != 32) { return null; }
         EcCurveData cd = EcField256.GetCurve(EcField256.CurveP256);

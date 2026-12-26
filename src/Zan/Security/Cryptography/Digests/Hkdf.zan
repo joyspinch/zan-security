@@ -13,12 +13,12 @@ public class Hkdf {
 
     // HKDF-Expand：基于 prk 与 info 派生 outLen 字节（最多 8160，符合 RFC 5869 255*HashLen 上限）。
     private static byte[] ExpandCore(string prk, int prkLen, string info, int infoLen, int outLen) {
-        if (outLen <= 0 || outLen > 8160) { return null; }
-        if (prk == null || prkLen <= 0 || prkLen > prk.Length) { return null; }
-        if (infoLen < 0 || (infoLen > 0 && (info == null || infoLen > info.Length))) { return null; }
-        if (infoLen > 2147483591 - 33) { return null; }
+        if (outLen <= 0 || outLen > 8160) { return new byte[0]; }
+        if (prk == null || prkLen <= 0 || prkLen > prk.Length) { return new byte[0]; }
+        if (infoLen < 0 || (infoLen > 0 && (info == null || infoLen > info.Length))) { return new byte[0]; }
+        if (infoLen > 2147483591 - 33) { return new byte[0]; }
         byte[] outb = new byte[outLen];
-        byte[] t = null;
+        byte[] t = new byte[0];
         int tLen = 0;
         int pos = 0;
         int counter = 1;
@@ -28,7 +28,7 @@ public class Hkdf {
             for (int i = 0; i < infoLen; i = i + 1) { msg[tLen + i] = info[i] & 255; }
             msg[tLen + infoLen] = counter & 255;
             t = Hmac.Compute(0, prk, prkLen, msg, tLen + infoLen + 1);
-            if (t == null || t.Length < 32) { return null; }
+            if (t == null || t.Length < 32) { return new byte[0]; }
             tLen = 32;
             for (int j = 0; j < 32 && pos < outLen; j = j + 1) { outb[pos] = t[j] & 255; pos = pos + 1; }
             counter = counter + 1;
@@ -38,7 +38,7 @@ public class Hkdf {
 
     // HKDF-Expand：由 32 字节 PRK 和 info 派生 outLen 字节（最多 8160）。
     public static byte[] Expand(string prk, string info, int infoLen, int outLen) {
-        if (prk == null || prk.Length < 32) { return null; }
+        if (prk == null || prk.Length < 32) { return new byte[0]; }
         return ExpandCore(prk, 32, info, infoLen, outLen);
     }
 
@@ -114,7 +114,7 @@ public class Hkdf {
         byte[] outb = new byte[outLen];
         int secLen = (secret == null) ? 0 : secret.Length;
         byte[] a = Hmac.Sha256(secret, secLen, seedTotal, seedTotal.Length);  // A(1) = HMAC(secret, seed)
-        if (a == null) { return null; }
+        if (a == null || a.Length == 0) { return new byte[0]; }
         int pos = 0;
 
         while (pos < outLen) {
@@ -124,7 +124,7 @@ public class Hkdf {
             for (int i = 0; i < seedTotal.Length; i = i + 1) { blockInput[a.Length + i] = seedTotal[i]; }
 
             byte[] p = Hmac.Sha256(secret, secLen, blockInput, blockInput.Length);
-            if (p == null) { return null; }
+            if (p == null || p.Length == 0) { return new byte[0]; }
             for (int i = 0; i < p.Length && pos < outLen; i = i + 1) {
                 outb[pos] = p[i];
                 pos = pos + 1;
@@ -132,7 +132,7 @@ public class Hkdf {
 
             // A(i+1) = HMAC(secret, A(i))
             byte[] nextA = Hmac.Sha256(secret, secLen, a, a.Length);
-            if (nextA == null) { return null; }
+            if (nextA == null || nextA.Length == 0) { return new byte[0]; }
             a = nextA;
         }
 

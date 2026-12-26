@@ -72,14 +72,17 @@ public class TrustedRsaKeys {
             string body = remaining.Substring(begin.Length, finish - begin.Length);
             string encoded = body.Replace("\r", "").Replace("\n", "").Replace(" ", "").Replace("\t", "");
             List<int> decodedLength = new List<int>(); decodedLength.Add(0);
-            byte[] decoded = Base64.Decode(encoded, decodedLength);
+            byte[]? decoded = Base64.Decode(encoded, decodedLength);
             if (decoded == null || !TrustedRsaKeys.CompletePublicDer(decoded, decodedLength[0], begin == "-----BEGIN RSA PUBLIC KEY-----")
                 || Base64.Encode(decoded, decodedLength[0]) != encoded) { return ""; }
             int length = finish + end.Length;
-            RsaKey key = RsaKey.FromPublicPem(remaining.Substring(0, length));
+            RsaKey? key = RsaKey.FromPublicPem(remaining.Substring(0, length));
             if (key == null) { return ""; }
-            string entry = TrustedRsaKeys.Single(Hex.Encode(key.modulus, key.modulusLength),
-                Hex.Encode(key.publicExponent, key.publicExponentLength));
+            byte[]? keyMod = key.modulus;
+            byte[]? keyExp = key.publicExponent;
+            if (keyMod == null || keyExp == null) { return ""; }
+            string entry = TrustedRsaKeys.Single(Hex.Encode(keyMod, key.modulusLength),
+                Hex.Encode(keyExp, key.publicExponentLength));
             if (entry == "") { return ""; }
             if (count > 0) { snapshot.Append("\n"); }
             snapshot.Append(entry);
@@ -162,7 +165,7 @@ public class TrustedRsaKeys {
     public static bool VerifyBase64(string snapshot, string message, string signature) {
         if (message == null || signature == null || signature.Length == 0 || signature.Length > 684) { return false; }
         List<int> length = new List<int>(); length.Add(0);
-        byte[] raw = Base64.Decode(signature, length);
+        byte[]? raw = Base64.Decode(signature, length);
         if (raw == null || Base64.Encode(raw, length[0]) != signature) { return false; }
         return TrustedRsaKeys.VerifyRaw(snapshot, message, raw, length[0]);
     }

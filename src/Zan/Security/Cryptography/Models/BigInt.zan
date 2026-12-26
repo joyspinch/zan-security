@@ -9,7 +9,7 @@ namespace Zan.Security.Cryptography;
 // 模逆。每个 limb 取值在 [0, 2^32) 内，两个 limb 的乘积
 // 作为位模式可放入有符号 64 位 long，乘累加通过 ulong 原地进位无溢出完成。
 public class BigInt {
-    List<long> d;   // limb 数组，小端序，基 2^32；已修剪（无高位零 limb）
+    List<long> d = new List<long>();   // limb 数组，小端序，基 2^32；已修剪（无高位零 limb）
 
     // 由 limb 列表构造并修剪高位零。
     public static BigInt Make(List<long> limbs) {
