@@ -46,47 +46,47 @@ public class Sm4Cipher : IDisposable {
         Sm4.CryptBlockBytes(src, srcOffset, dst, dstOffset, this.rkDec);
     }
 
-    public byte[] EncryptEcb(byte[] data, bool pkcs7Padding) {
+    public byte[]? EncryptEcb(byte[] data, bool pkcs7Padding) {
         this.EnsureAlive();
         return Sm4.EncryptEcb(this.rawKey, data, pkcs7Padding);
     }
 
-    public byte[] DecryptEcb(byte[] data, bool pkcs7Padding) {
+    public byte[]? DecryptEcb(byte[] data, bool pkcs7Padding) {
         this.EnsureAlive();
         return Sm4.DecryptEcb(this.rawKey, data, pkcs7Padding);
     }
 
-    public byte[] EncryptCbc(byte[] iv, byte[] data, bool pkcs7Padding) {
+    public byte[]? EncryptCbc(byte[] iv, byte[] data, bool pkcs7Padding) {
         this.EnsureAlive();
         return Sm4.EncryptCbc(this.rawKey, iv, data, pkcs7Padding);
     }
 
-    public byte[] DecryptCbc(byte[] iv, byte[] data, bool pkcs7Padding) {
+    public byte[]? DecryptCbc(byte[] iv, byte[] data, bool pkcs7Padding) {
         this.EnsureAlive();
         return Sm4.DecryptCbc(this.rawKey, iv, data, pkcs7Padding);
     }
 
-    public byte[] CryptCtr(byte[] iv16, byte[] data) {
+    public byte[]? CryptCtr(byte[] iv16, byte[] data) {
         this.EnsureAlive();
         return Sm4.CryptCtr(this.rawKey, iv16, data);
     }
 
-    public byte[] EncryptGcm(byte[] iv, byte[] aad, byte[] plaintext) {
+    public byte[]? EncryptGcm(byte[] iv, byte[] aad, byte[] plaintext) {
         this.EnsureAlive();
         return Sm4.EncryptGcm(this.rawKey, iv, aad, plaintext);
     }
 
-    public byte[] EncryptGcm(byte[] iv, byte[] aad, byte[] plaintext, byte[] tagOut) {
+    public byte[]? EncryptGcm(byte[] iv, byte[] aad, byte[] plaintext, byte[] tagOut) {
         this.EnsureAlive();
         return Sm4.EncryptGcm(this.rawKey, iv, aad, plaintext, tagOut);
     }
 
-    public byte[] DecryptGcm(byte[] iv, byte[] aad, byte[] ciphertextWithTag) {
+    public byte[]? DecryptGcm(byte[] iv, byte[] aad, byte[] ciphertextWithTag) {
         this.EnsureAlive();
         return Sm4.DecryptGcm(this.rawKey, iv, aad, ciphertextWithTag);
     }
 
-    public byte[] DecryptGcm(byte[] iv, byte[] aad, byte[] ciphertext, byte[] tag) {
+    public byte[]? DecryptGcm(byte[] iv, byte[] aad, byte[] ciphertext, byte[] tag) {
         this.EnsureAlive();
         return Sm4.DecryptGcm(this.rawKey, iv, aad, ciphertext, tag);
     }

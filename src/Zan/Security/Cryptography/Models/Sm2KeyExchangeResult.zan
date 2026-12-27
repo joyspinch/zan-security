@@ -9,9 +9,9 @@ namespace Zan.Security.Cryptography;
 // - S2:        发起方发往响应方的可选密钥确认杂凑值 SA = SM3(0x03 || yU || SM3(xU || ZA || ZB || x1 || y1 || x2 || y2))
 public class Sm2KeyExchangeResult {
     public bool Success;
-    public byte[] SharedKey;
-    public byte[] S1;
-    public byte[] S2;
+    public byte[]? SharedKey;
+    public byte[]? S1;
+    public byte[]? S2;
 
     public Sm2KeyExchangeResult() {
         this.Success = false;

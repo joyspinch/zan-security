@@ -215,7 +215,7 @@ public partial class Sm4 {
     }
 
     // 加密单个 16 字节分组。返回新的 16 字节缓冲区。
-    public static byte[] EncryptBlock(string key, string in16) {
+    public static byte[]? EncryptBlock(string key, string in16) {
         if (key == null || in16 == null || key.Length < 16 || in16.Length < 16) { return null; }
         int[] rk = KeySchedule(key, false);
         byte[] o = new byte[16];
@@ -224,7 +224,7 @@ public partial class Sm4 {
     }
 
     // 解密单个 16 字节分组。返回新的 16 字节缓冲区。
-    public static byte[] DecryptBlock(string key, string in16) {
+    public static byte[]? DecryptBlock(string key, string in16) {
         if (key == null || in16 == null || key.Length < 16 || in16.Length < 16) { return null; }
         int[] rk = KeySchedule(key, true);
         byte[] o = new byte[16];
@@ -233,7 +233,7 @@ public partial class Sm4 {
     }
 
     // 带 PKCS#7 填充的 SM4-CBC 加密。
-    public static byte[] EncryptCbc(string key, string iv, string data, int len, List<int> outLen) {
+    public static byte[]? EncryptCbc(string key, string iv, string data, int len, List<int> outLen) {
         if (outLen == null || outLen.Count == 0) { return null; }
         if (key == null || iv == null || key.Length < 16 || iv.Length < 16) {
             outLen[0] = -1;
@@ -275,7 +275,7 @@ public partial class Sm4 {
     }
 
     // SM4-CBC 解密，去除 PKCS#7 填充。常数时间校验填充。
-    public static byte[] DecryptCbc(string key, string iv, string data, int len, List<int> outLen) {
+    public static byte[]? DecryptCbc(string key, string iv, string data, int len, List<int> outLen) {
         if (outLen == null || outLen.Count == 0) { return null; }
         if (key == null || iv == null || key.Length < 16 || iv.Length < 16) {
             outLen[0] = -1;

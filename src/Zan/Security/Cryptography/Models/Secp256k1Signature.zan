@@ -38,7 +38,7 @@ public class Secp256k1Signature {
     }
 
     // 从 65 字节十六进制字符串解析 (带或不带 0x)
-    public static Secp256k1Signature Parse(string hex) {
+    public static Secp256k1Signature? Parse(string hex) {
         if (hex == null) { return null; }
         string clean = hex.Trim();
         if (clean.StartsWith("0x") || clean.StartsWith("0X")) {

@@ -39,7 +39,7 @@ public class Secp256k1 {
     private static BigInt ninv(BigInt x) { return BigInt.ModInverse(x, N); }
 
     // 从 32 字节大端私钥派生 64 字节未压缩公钥坐标 (X || Y)，不带 0x04 前缀。
-    public static byte[] GetPublicKeyRaw(byte[] privKey32) {
+    public static byte[]? GetPublicKeyRaw(byte[] privKey32) {
         init();
         if (privKey32 == null || privKey32.Length != 32) { return null; }
         long[] d = new long[8];
@@ -58,8 +58,8 @@ public class Secp256k1 {
     }
 
     // 派生 65 字节完整未压缩公钥（带 0x04 头部）
-    public static byte[] GetPublicKeyUncompressed(byte[] privKey32) {
-        byte[] raw = GetPublicKeyRaw(privKey32);
+    public static byte[]? GetPublicKeyUncompressed(byte[] privKey32) {
+        byte[]? raw = GetPublicKeyRaw(privKey32);
         if (raw == null) { return null; }
         byte[] outb = new byte[65];
         outb[0] = 4;
@@ -78,7 +78,7 @@ public class Secp256k1 {
         return EcField256.IsOnCurve(EcField256.CurveSecp256k1, x, y);
     }
 
-    private static byte[] hmac256(byte[] key, byte[] p1, byte[] p2, byte[] p3, byte[] p4) {
+    private static byte[] hmac256(byte[] key, byte[] p1, byte[]? p2, byte[]? p3, byte[]? p4) {
         int l1 = p1.Length;
         int l2 = p2 == null ? 0 : p2.Length;
         int l3 = p3 == null ? 0 : p3.Length;
@@ -87,14 +87,14 @@ public class Secp256k1 {
         byte[] msg = new byte[total];
         int pos = 0;
         if (l1 > 0) { Buffer.BlockCopy(p1, 0, msg, pos, l1); pos = pos + l1; }
-        if (l2 > 0) { Buffer.BlockCopy(p2, 0, msg, pos, l2); pos = pos + l2; }
-        if (l3 > 0) { Buffer.BlockCopy(p3, 0, msg, pos, l3); pos = pos + l3; }
-        if (l4 > 0) { Buffer.BlockCopy(p4, 0, msg, pos, l4); }
+        if (p2 != null && l2 > 0) { Buffer.BlockCopy(p2, 0, msg, pos, l2); pos = pos + l2; }
+        if (p3 != null && l3 > 0) { Buffer.BlockCopy(p3, 0, msg, pos, l3); pos = pos + l3; }
+        if (p4 != null && l4 > 0) { Buffer.BlockCopy(p4, 0, msg, pos, l4); }
         return Hmac.Compute(Hmac.SHA256, key.ToStr(0, key.Length), key.Length, msg.ToStr(0, total), total);
     }
 
     // RFC 6979 确定性生成针对 32 字节消息哈希的 ECDSA 签名，并强制应用低 s 防延展规范。
-    public static Secp256k1Signature Sign(byte[] hash32, byte[] privKey32) {
+    public static Secp256k1Signature? Sign(byte[] hash32, byte[] privKey32) {
         init();
         if (hash32 == null || hash32.Length != 32 || privKey32 == null || privKey32.Length != 32) {
             return null;
@@ -167,7 +167,7 @@ public class Secp256k1 {
     }
 
     // 从 32 字节哈希和签名 (r, s, v) 中恢复未压缩公钥原始坐标 (64 字节)
-    public static byte[] RecoverPublicKey(byte[] hash32, Secp256k1Signature sig) {
+    public static byte[]? RecoverPublicKey(byte[] hash32, Secp256k1Signature sig) {
         init();
         if (hash32 == null || hash32.Length != 32 || sig == null) { return null; }
         if (sig.V < 0 || sig.V > 3) { return null; }

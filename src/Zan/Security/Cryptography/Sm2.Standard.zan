@@ -56,7 +56,7 @@ public partial class Sm2 {
         return false;
     }
 
-    private static bool TryParsePrivateKeyScalar(byte[] privateKey, out BigInt dOut) {
+    private static bool TryParsePrivateKeyScalar(byte[] privateKey, out BigInt? dOut) {
         Sm2.init();
         dOut = null;
         if (privateKey == null || privateKey.Length != 32) { return false; }
@@ -71,7 +71,7 @@ public partial class Sm2 {
     // 生成符合 GM/T 0003.1 的安全随机 SM2 密钥对（私钥 d ∈ [1, n-2]）。
     public static Sm2KeyPair GenerateKeyPair() {
         Sm2.init();
-        BigInt d = Sm2.RandomScalarInRange(Sm2.NMinus2);
+        BigInt? d = Sm2.RandomScalarInRange(Sm2.NMinus2);
         if (d == null) {
             throw new InvalidOperationException("SM2 key generation CSPRNG failure");
         }
@@ -96,9 +96,9 @@ public partial class Sm2 {
     }
 
     // 从 32 字节私钥派生公钥（compressed=false 返回 65 字节 `04||X||Y`，compressed=true 返回 33 字节 `02/03||X`）。
-    public static byte[] DerivePublicKey(byte[] privateKey, bool compressed) {
-        BigInt d;
-        if (!TryParsePrivateKeyScalar(privateKey, out d)) { return null; }
+    public static byte[]? DerivePublicKey(byte[] privateKey, bool compressed) {
+        BigInt? d;
+        if (!TryParsePrivateKeyScalar(privateKey, out d) || d == null) { return null; }
         long[] dl = new long[8];
         Sm2.scalarToLimbs(d, dl);
         long[] px = new long[8];
@@ -117,7 +117,7 @@ public partial class Sm2 {
         return uncomp;
     }
 
-    public static byte[] DerivePublicKey(byte[] privateKey) {
+    public static byte[]? DerivePublicKey(byte[] privateKey) {
         return DerivePublicKey(privateKey, false);
     }
 
@@ -129,7 +129,7 @@ public partial class Sm2 {
     }
 
     // 将公钥压缩为 33 字节 `02/03 || X` 格式。
-    public static byte[] CompressPublicKey(byte[] publicKey) {
+    public static byte[]? CompressPublicKey(byte[] publicKey) {
         long[] qx = new long[8];
         long[] qy = new long[8];
         if (!TryParsePublicKeyLimbs(publicKey, qx, qy)) { return null; }
@@ -140,7 +140,7 @@ public partial class Sm2 {
     }
 
     // 将 33 字节压缩公钥或 64 字节裸坐标公钥还原为标准 65 字节 `04 || X || Y` 未压缩公钥。
-    public static byte[] DecompressPublicKey(byte[] publicKey) {
+    public static byte[]? DecompressPublicKey(byte[] publicKey) {
         long[] qx = new long[8];
         long[] qy = new long[8];
         if (!TryParsePublicKeyLimbs(publicKey, qx, qy)) { return null; }
@@ -153,7 +153,7 @@ public partial class Sm2 {
 
     // 计算 GM/T 0003.2 / GM/T 0009 用户杂凑值 ZA = SM3(ENTLA || IDA || a || b || xG || yG || xA || yA)。
     // IDA 的比特长度 ENTLA 必须可放入 16 位无符号整数（字节长度 <= 8191）。
-    public static byte[] ComputeZaBytes(byte[] userIdBytes, byte[] publicKey) {
+    public static byte[]? ComputeZaBytes(byte[] userIdBytes, byte[] publicKey) {
         int idLen = userIdBytes != null ? userIdBytes.Length : 0;
         if (idLen > 8191) { return null; }
         long[] qx = new long[8];
@@ -178,7 +178,7 @@ public partial class Sm2 {
         return za;
     }
 
-    public static byte[] ComputeZa(string userId, byte[] publicKey) {
+    public static byte[]? ComputeZa(string userId, byte[] publicKey) {
         string uid = userId != null ? userId : DefaultUserId;
         int idLen = uid.Length;
         if (idLen > 8191) { return null; }
@@ -190,8 +190,8 @@ public partial class Sm2 {
     }
 
     // 计算标准 SM2 签名消息摘要 e = SM3(ZA || M)。
-    public static byte[] ComputeMessageDigest(string userId, byte[] publicKey, byte[] message) {
-        byte[] za = ComputeZa(userId, publicKey);
+    public static byte[]? ComputeMessageDigest(string userId, byte[] publicKey, byte[] message) {
+        byte[]? za = ComputeZa(userId, publicKey);
         if (za == null) { return null; }
         int mLen = message != null ? message.Length : 0;
         byte[] buf = new byte[32 + mLen];
@@ -217,7 +217,7 @@ public partial class Sm2 {
     }
 
     // 将 64 字节裸签名 `r(32B) || s(32B)` 编码为 GM/T 0009 标准 ASN.1 DER 字节流。
-    public static byte[] EncodeDerSignature(byte[] rawSignature64) {
+    public static byte[]? EncodeDerSignature(byte[] rawSignature64) {
         if (rawSignature64 == null || rawSignature64.Length != 64) { return null; }
         byte[] r32 = new byte[32];
         byte[] s32 = new byte[32];
@@ -279,7 +279,7 @@ public partial class Sm2 {
     }
 
     // 将 ASN.1 DER 编码的 SM2 签名严格解码为 64 字节裸签名 `r(32B) || s(32B)`。
-    public static byte[] DecodeDerSignature(byte[] derSignature) {
+    public static byte[]? DecodeDerSignature(byte[] derSignature) {
         if (derSignature == null || derSignature.Length < 8 || derSignature.Length > 72) { return null; }
         if ((derSignature[0] & 255) != 48) { return null; }
         int seqLen = derSignature[1] & 255;
@@ -299,12 +299,12 @@ public partial class Sm2 {
 
     // ===== 一体化国密数据签名与验签（自动完成 ZA 与 SM3(ZA||M)）=====
 
-    public static byte[] SignData(byte[] privateKey, byte[] message, string userId, bool derFormat) {
-        BigInt d;
-        if (!TryParsePrivateKeyScalar(privateKey, out d)) { return null; }
-        byte[] pub = DerivePublicKey(privateKey, false);
+    public static byte[]? SignData(byte[] privateKey, byte[] message, string userId, bool derFormat) {
+        BigInt? d;
+        if (!TryParsePrivateKeyScalar(privateKey, out d) || d == null) { return null; }
+        byte[]? pub = DerivePublicKey(privateKey, false);
         if (pub == null) { return null; }
-        byte[] digest = ComputeMessageDigest(userId != null ? userId : DefaultUserId, pub, message);
+        byte[]? digest = ComputeMessageDigest(userId != null ? userId : DefaultUserId, pub, message);
         if (digest == null) { return null; }
         BigInt e = BigInt.FromBytesBE(digest, 0, 32);
         byte[] sig64 = new byte[64];
@@ -312,11 +312,11 @@ public partial class Sm2 {
         return derFormat ? EncodeDerSignature(sig64) : sig64;
     }
 
-    public static byte[] SignData(byte[] privateKey, byte[] message, string userId) {
+    public static byte[]? SignData(byte[] privateKey, byte[] message, string userId) {
         return SignData(privateKey, message, userId, false);
     }
 
-    public static byte[] SignData(byte[] privateKey, byte[] message) {
+    public static byte[]? SignData(byte[] privateKey, byte[] message) {
         return SignData(privateKey, message, DefaultUserId, false);
     }
 
@@ -327,10 +327,13 @@ public partial class Sm2 {
         long[] qy = new long[8];
         if (!TryParsePublicKeyLimbs(publicKey, qx, qy)) { return false; }
 
-        byte[] raw64 = signature;
+        byte[] raw64;
         if (signature.Length != 64) {
-            raw64 = DecodeDerSignature(signature);
-            if (raw64 == null) { return false; }
+            byte[]? decoded = DecodeDerSignature(signature);
+            if (decoded == null) { return false; }
+            raw64 = decoded;
+        } else {
+            raw64 = signature;
         }
 
         byte[] uncomp = new byte[65];
@@ -338,7 +341,7 @@ public partial class Sm2 {
         EcField256.ToBytesBE(qx, uncomp, 1);
         EcField256.ToBytesBE(qy, uncomp, 33);
 
-        byte[] digest = ComputeMessageDigest(userId != null ? userId : DefaultUserId, uncomp, message);
+        byte[]? digest = ComputeMessageDigest(userId != null ? userId : DefaultUserId, uncomp, message);
         if (digest == null) { return false; }
 
         BigInt e = BigInt.FromBytesBE(digest, 0, 32);
@@ -354,7 +357,7 @@ public partial class Sm2 {
     // ===== 工业级 byte[] SM2 公钥加解密（标准 C1C3C2 与兼容 C1C2C3）=====
 
     // 标准 GM/T 0003.4 C1C3C2 加密（输出 `0x04 || X1(32B) || Y1(32B) || C3(32B) || C2(len)`）。
-    public static byte[] Encrypt(byte[] publicKey, byte[] plaintext) {
+    public static byte[]? Encrypt(byte[] publicKey, byte[] plaintext) {
         if (plaintext == null || plaintext.Length == 0 || plaintext.Length > 2147483591 - 97) {
             return null;
         }
@@ -371,7 +374,7 @@ public partial class Sm2 {
         byte[] z = new byte[64];
 
         for (int attempt = 0; attempt < 16; attempt = attempt + 1) {
-            BigInt k = Sm2.RandomScalarInRange(Sm2.NMinus1);
+            BigInt? k = Sm2.RandomScalarInRange(Sm2.NMinus1);
             if (k == null) { return null; }
             Sm2.scalarToLimbs(k, kl);
             if (!EcField256.ScalarMulG(EcField256.CurveSm2, kl, c1x, c1y)) { continue; }
@@ -410,9 +413,9 @@ public partial class Sm2 {
     }
 
     // 标准 GM/T 0003.4 C1C3C2 解密（支持 C1 为 65B `0x04||X1||Y1`；认证失败清零缓冲并返回 null）。
-    public static byte[] Decrypt(byte[] privateKey, byte[] ciphertext) {
-        BigInt d;
-        if (!TryParsePrivateKeyScalar(privateKey, out d)) { return null; }
+    public static byte[]? Decrypt(byte[] privateKey, byte[] ciphertext) {
+        BigInt? d;
+        if (!TryParsePrivateKeyScalar(privateKey, out d) || d == null) { return null; }
         if (ciphertext == null || ciphertext.Length <= 97 || (ciphertext[0] & 255) != 4) {
             return null;
         }
@@ -469,7 +472,7 @@ public partial class Sm2 {
     }
 
     // C1C3C2 <-> C1C2C3 密文编排双向转换（兼容早期旧版国密规范与部分 Java/硬件密码卡）。
-    public static byte[] ConvertC1C3C2ToC1C2C3(byte[] c1c3c2) {
+    public static byte[]? ConvertC1C3C2ToC1C2C3(byte[] c1c3c2) {
         if (c1c3c2 == null || c1c3c2.Length <= 97 || (c1c3c2[0] & 255) != 4) { return null; }
         long[] x1 = new long[8];
         long[] y1 = new long[8];
@@ -485,7 +488,7 @@ public partial class Sm2 {
         return outb;
     }
 
-    public static byte[] ConvertC1C2C3ToC1C3C2(byte[] c1c2c3) {
+    public static byte[]? ConvertC1C2C3ToC1C3C2(byte[] c1c2c3) {
         if (c1c2c3 == null || c1c2c3.Length <= 97 || (c1c2c3[0] & 255) != 4) { return null; }
         long[] x1 = new long[8];
         long[] y1 = new long[8];
@@ -501,13 +504,13 @@ public partial class Sm2 {
         return outb;
     }
 
-    public static byte[] EncryptC1C2C3(byte[] publicKey, byte[] plaintext) {
-        byte[] c1c3c2 = Encrypt(publicKey, plaintext);
+    public static byte[]? EncryptC1C2C3(byte[] publicKey, byte[] plaintext) {
+        byte[]? c1c3c2 = Encrypt(publicKey, plaintext);
         return c1c3c2 != null ? ConvertC1C3C2ToC1C2C3(c1c3c2) : null;
     }
 
-    public static byte[] DecryptC1C2C3(byte[] privateKey, byte[] ciphertextC1C2C3) {
-        byte[] c1c3c2 = ConvertC1C2C3ToC1C3C2(ciphertextC1C2C3);
+    public static byte[]? DecryptC1C2C3(byte[] privateKey, byte[] ciphertextC1C2C3) {
+        byte[]? c1c3c2 = ConvertC1C2C3ToC1C3C2(ciphertextC1C2C3);
         return c1c3c2 != null ? Decrypt(privateKey, c1c3c2) : null;
     }
 
@@ -537,10 +540,10 @@ public partial class Sm2 {
         Sm2KeyExchangeResult res = new Sm2KeyExchangeResult();
         if (keyLen <= 0 || keyLen > 65536) { return res; }
 
-        BigInt dSelf;
-        BigInt rSelf;
-        if (!TryParsePrivateKeyScalar(selfStaticPriv, out dSelf)) { return res; }
-        if (!TryParsePrivateKeyScalar(selfEphPriv, out rSelf)) { return res; }
+        BigInt? dSelf;
+        BigInt? rSelf;
+        if (!TryParsePrivateKeyScalar(selfStaticPriv, out dSelf) || dSelf == null) { return res; }
+        if (!TryParsePrivateKeyScalar(selfEphPriv, out rSelf) || rSelf == null) { return res; }
 
         long[] selfPx = new long[8]; long[] selfPy = new long[8];
         long[] selfRx = new long[8]; long[] selfRy = new long[8];
@@ -555,8 +558,8 @@ public partial class Sm2 {
         string uidSelf = selfUserId != null ? selfUserId : DefaultUserId;
         string uidPeer = peerUserId != null ? peerUserId : DefaultUserId;
 
-        byte[] za;
-        byte[] zb;
+        byte[]? za;
+        byte[]? zb;
         long[] x1L; long[] y1L;
         long[] x2L; long[] y2L;
         if (isInitiator) {

@@ -47,7 +47,7 @@ public partial class Sm2 {
     }
 
     // 生成均匀落在 [1, upperInclusive] 内的安全随机标量（拒绝采样消除模偏差）。
-    internal static BigInt RandomScalarInRange(BigInt upperInclusive) {
+    internal static BigInt? RandomScalarInRange(BigInt upperInclusive) {
         byte[] rb = new byte[32];
         for (int attempt = 0; attempt < 64; attempt = attempt + 1) {
             if (RandomNumberGenerator.Fill(rb, 32) < 32) {
@@ -89,19 +89,23 @@ public partial class Sm2 {
     }
 
     // SM2 签名核心（输出 64 字节 r||s 到 byte[]）。
-    internal static bool SignDigestBytes(BigInt e, BigInt d, BigInt k, byte[] outSig64) {
+    internal static bool SignDigestBytes(BigInt e, BigInt d, BigInt? k, byte[] outSig64) {
         Sm2.init();
         if (outSig64 == null || outSig64.Length < 64 || e == null || d == null) { return false; }
         if (BigInt.Cmp(d, BigInt.One()) < 0 || BigInt.Cmp(d, NMinus1) >= 0) {
             Buffer.Fill(outSig64, 0, 64, 0);
             return false;
         }
+        BigInt curK;
         if (k == null || k.IsZero()) {
-            k = RandomScalarInRange(NMinus1);
-            if (k == null) {
+            BigInt? rk0 = RandomScalarInRange(NMinus1);
+            if (rk0 == null) {
                 Buffer.Fill(outSig64, 0, 64, 0);
                 return false;
             }
+            curK = rk0;
+        } else {
+            curK = k;
         }
         BigInt inv1d = ninv(nmod(BigInt.Add(BigInt.One(), d)));
         long[] kl = new long[8];
@@ -109,12 +113,12 @@ public partial class Sm2 {
         long[] py = new long[8];
         int tries = 0;
         while (tries < 100) {
-            scalarToLimbs(k, kl);
+            scalarToLimbs(curK, kl);
             if (EcField256.ScalarMulG(EcField256.CurveSm2, kl, px, py)) {
                 BigInt r = nmod(BigInt.Add(e, EcField256.ToBigInt(px)));
-                BigInt rk = nmod(BigInt.Add(r, k));
+                BigInt rk = nmod(BigInt.Add(r, curK));
                 if (!r.IsZero() && !rk.IsZero()) {
-                    BigInt s = nmul(inv1d, nsub(k, nmul(r, d)));
+                    BigInt s = nmul(inv1d, nsub(curK, nmul(r, d)));
                     if (!s.IsZero()) {
                         byte[] rb = r.ToBytesBE(32);
                         byte[] sb = s.ToBytesBE(32);
@@ -124,8 +128,8 @@ public partial class Sm2 {
                     }
                 }
             }
-            k = nmod(BigInt.Add(k, BigInt.One()));
-            if (k.IsZero()) { k = BigInt.One(); }
+            curK = nmod(BigInt.Add(curK, BigInt.One()));
+            if (curK.IsZero()) { curK = BigInt.One(); }
             tries = tries + 1;
         }
         Buffer.Fill(outSig64, 0, 64, 0);
@@ -189,7 +193,7 @@ public partial class Sm2 {
 
     // SM2 公钥加密（C1C3C2，C1 带 0x04 前缀）。
     // k 为每条消息的秘密数。outLen[0] 接收密文长度。
-    public static byte[] Encrypt(string msg, int msgLen, BigInt px, BigInt py, BigInt k, List<int> outLen) {
+    public static byte[]? Encrypt(string msg, int msgLen, BigInt px, BigInt py, BigInt k, List<int> outLen) {
         Sm2.init();
         if (outLen == null || outLen.Count == 0) { return null; }
         outLen[0] = -1;
@@ -248,7 +252,7 @@ public partial class Sm2 {
 
     // 对 C1C3C2 密文（C1 带 0x04 前缀）进行 SM2 解密。严格校验 C1 落在曲线上、
     // KDF 输出非全零与 C3 摘要匹配；校验失败时清零明文缓冲、置 outLen[0] = -1 并返回 null。
-    public static byte[] Decrypt(string cph, int cphLen, BigInt d, List<int> outLen) {
+    public static byte[]? Decrypt(string cph, int cphLen, BigInt d, List<int> outLen) {
         Sm2.init();
         if (outLen == null || outLen.Count == 0) { return null; }
         if (cph == null || d == null || cphLen <= 97 || cphLen > cph.Length || (cph[0] & 255) != 4) {
