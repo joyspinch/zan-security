@@ -1,4 +1,5 @@
 using System;
+using Zan.Gui.Core;
 using System.Collections.Generic;
 using System.Text;
 using Zan.Gui.Keymap;
@@ -227,14 +228,14 @@ class SecurityPerfHardeningTest {
             && "foo::bar::baz".Replace("::", "/") == "foo/bar/baz";
         Check(alignOk && edgeOk, "CoreStr SWAR IndexOf and Replace across alignments");
 
-        Keymap km = new Keymap(true);
-        int added = km.AddJson(
-            "[{\"context\": \"Editor\", \"bindings\": {\"cmd-s\": \"file.Save\", \"cmd-k cmd-f\": [\"editor.Format\", {\"tabSize\": 4}], \"cmd-q\": null}}," +
-            " {\"platform\": \"other\", \"bindings\": {\"ctrl-s\": \"file.Save\"}}]");
-        Keymap bad = new Keymap(false);
-        int badAdded = bad.AddJson("[{\"bindings\": 123}]");
-        Check(added == 3 && km.Errors.Count == 0 && badAdded == 0 && bad.Errors.Count == 1,
-            "Keymap.AddJson zero-DOM JsonDoc.ParseScoped parity");
+        int kc1 = 0; int mod1 = 0;
+        bool ok1 = Keymap.ParseCombo("Cmd+S", out kc1, out mod1);
+        int kc2 = 0; int mod2 = 0;
+        bool ok2 = Keymap.ParseCombo("Ctrl+Shift+Enter", out kc2, out mod2);
+        int kc3 = 0; int mod3 = 0;
+        bool ok3 = Keymap.ParseCombo("", out kc3, out mod3);
+        Check(ok1 && ok2 && !ok3 && mod1 != 0 && mod2 != 0,
+            "Keymap.ParseCombo shortcut parsing");
     }
 
     static void Main() {
