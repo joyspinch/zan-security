@@ -1,6 +1,5 @@
 using System;
 using Zan.Json;
-using System.Text;
 namespace Zan.Security.Cryptography;
 
 // 已解码的 JWT 及其签名与声明校验结果。

@@ -1,6 +1,5 @@
 using System;
 
-using System.Interop;
 namespace Zan.Security.Cryptography;
 
 // P-256 EC 私钥（TLS 服务端/双向认证签名用）：持有 32 字节大端标量 d。

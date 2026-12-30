@@ -1,5 +1,3 @@
-using System;
-using System.Threading;
 namespace Zan.Security;
 
 // 面向内存扫描器可能针对的值的防篡改整数（分数、

@@ -1,4 +1,3 @@
-using System;
 namespace Zan.Security;
 
 // 混合布尔算术（Mixed Boolean-Arithmetic）与不透明谓词混淆器。
