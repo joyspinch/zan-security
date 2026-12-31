@@ -183,13 +183,15 @@ public class BigInt {
 
     // -n[0]^{-1} mod 2^32（Montgomery 参数 n'，Newton 迭代求出）。
     private static ulong montInv(ulong n0) {
-        ulong inv = 1;
-        for (int i = 0; i < 5; i = i + 1) {
-            ulong t = (n0 * inv) & 4294967295UL;
-            t = (2UL - t) & 4294967295UL;
-            inv = (inv * t) & 4294967295UL;
+        unchecked {
+            ulong inv = 1;
+            for (int i = 0; i < 5; i = i + 1) {
+                ulong t = (n0 * inv) & 4294967295UL;
+                t = (2UL - t) & 4294967295UL;
+                inv = (inv * t) & 4294967295UL;
+            }
+            return (4294967296UL - inv) & 4294967295UL;
         }
-        return (4294967296UL - inv) & 4294967295UL;
     }
 
     private static void zeroLimbs(long[] dst, int count) {
@@ -202,45 +204,47 @@ public class BigInt {
 
     // 原地 Montgomery 乘积：dst = a * b * R^{-1} mod n，零中间分配。
     private static void montMulInto(long[] dst, long[] a, long[] b, long[] n, int k, ulong n0inv, long[] t) {
-        zeroLimbs(t, k + 2);
-        for (int i = 0; i < k; i = i + 1) {
-            ulong carry = 0;
-            ulong bi = (ulong)b[i];
-            for (int j = 0; j < k; j = j + 1) {
-                ulong cur = (ulong)t[j] + (ulong)a[j] * bi + carry;
-                t[j] = (long)(cur & 4294967295UL);
-                carry = cur >> 32;
-            }
-            ulong cur2 = (ulong)t[k] + carry;
-            t[k] = (long)(cur2 & 4294967295UL);
-            t[k + 1] = (long)(cur2 >> 32);
+        unchecked {
+            zeroLimbs(t, k + 2);
+            for (int i = 0; i < k; i = i + 1) {
+                ulong carry = 0;
+                ulong bi = (ulong)b[i];
+                for (int j = 0; j < k; j = j + 1) {
+                    ulong cur = (ulong)t[j] + (ulong)a[j] * bi + carry;
+                    t[j] = (long)(cur & 4294967295UL);
+                    carry = cur >> 32;
+                }
+                ulong cur2 = (ulong)t[k] + carry;
+                t[k] = (long)(cur2 & 4294967295UL);
+                t[k + 1] = (long)(cur2 >> 32);
 
-            ulong m = ((ulong)t[0] * n0inv) & 4294967295UL;
-            ulong c2 = (ulong)t[0] + m * (ulong)n[0];
-            carry = c2 >> 32;
-            for (int j = 1; j < k; j = j + 1) {
-                ulong cur = (ulong)t[j] + m * (ulong)n[j] + carry;
-                t[j - 1] = (long)(cur & 4294967295UL);
-                carry = cur >> 32;
+                ulong m = ((ulong)t[0] * n0inv) & 4294967295UL;
+                ulong c2 = (ulong)t[0] + m * (ulong)n[0];
+                carry = c2 >> 32;
+                for (int j = 1; j < k; j = j + 1) {
+                    ulong cur = (ulong)t[j] + m * (ulong)n[j] + carry;
+                    t[j - 1] = (long)(cur & 4294967295UL);
+                    carry = cur >> 32;
+                }
+                ulong c3 = (ulong)t[k] + carry;
+                t[k - 1] = (long)(c3 & 4294967295UL);
+                t[k] = (long)((ulong)t[k + 1] + (c3 >> 32));
+                t[k + 1] = 0L;
             }
-            ulong c3 = (ulong)t[k] + carry;
-            t[k - 1] = (long)(c3 & 4294967295UL);
-            t[k] = (long)((ulong)t[k + 1] + (c3 >> 32));
-            t[k + 1] = 0L;
-        }
-        // 恒定时间无分支条件模减：计算 dst = t - n，按最高位下溢掩码在 t 与 t - n 间无分支选择。
-        ulong uborrow = 0UL;
-        for (int i = 0; i < k; i = i + 1) {
-            ulong udiff = (ulong)(t[i] & 4294967295L) - (ulong)(n[i] & 4294967295L) - uborrow;
-            dst[i] = (long)(udiff & 4294967295UL);
-            uborrow = (udiff >> 63) & 1UL;
-        }
-        ulong topDiff = (ulong)(t[k] & 4294967295L) - uborrow;
-        ulong underflow = (topDiff >> 63) & 1UL;
-        long keepT = 0L - (long)underflow;
-        long keepSub = ~keepT;
-        for (int i = 0; i < k; i = i + 1) {
-            dst[i] = (dst[i] & keepSub) | (t[i] & keepT);
+            // 恒定时间无分支条件模减：计算 dst = t - n，按最高位下溢掩码在 t 与 t - n 间无分支选择。
+            ulong uborrow = 0UL;
+            for (int i = 0; i < k; i = i + 1) {
+                ulong udiff = (ulong)(t[i] & 4294967295L) - (ulong)(n[i] & 4294967295L) - uborrow;
+                dst[i] = (long)(udiff & 4294967295UL);
+                uborrow = (udiff >> 63) & 1UL;
+            }
+            ulong topDiff = (ulong)(t[k] & 4294967295L) - uborrow;
+            ulong underflow = (topDiff >> 63) & 1UL;
+            long keepT = 0L - (long)underflow;
+            long keepSub = ~keepT;
+            for (int i = 0; i < k; i = i + 1) {
+                dst[i] = (dst[i] & keepSub) | (t[i] & keepT);
+            }
         }
     }
 
@@ -256,28 +260,30 @@ public class BigInt {
 
     // 通过原地翻倍计算 2^(bits) mod n（写入 k 长度数组 dst）
     private static void pow2modArr(long[] dst, int bits, long[] n, int k) {
-        zeroLimbs(dst, k);
-        dst[0] = 1L;
-        long[] subBuf = new long[k];
-        for (int b = 0; b < bits; b = b + 1) {
-            ulong carry = 0;
-            for (int i = 0; i < k; i = i + 1) {
-                ulong s = ((ulong)dst[i] << 1) | carry;
-                dst[i] = (long)(s & 4294967295UL);
-                carry = s >> 32;
-            }
-            ulong uborrow = 0UL;
-            for (int i = 0; i < k; i = i + 1) {
-                ulong udiff = (ulong)(dst[i] & 4294967295L) - (ulong)(n[i] & 4294967295L) - uborrow;
-                subBuf[i] = (long)(udiff & 4294967295UL);
-                uborrow = (udiff >> 63) & 1UL;
-            }
-            ulong topDiff = carry - uborrow;
-            ulong underflow = (topDiff >> 63) & 1UL;
-            long keepOrig = 0L - (long)underflow;
-            long keepSub = ~keepOrig;
-            for (int i = 0; i < k; i = i + 1) {
-                dst[i] = (subBuf[i] & keepSub) | (dst[i] & keepOrig);
+        unchecked {
+            zeroLimbs(dst, k);
+            dst[0] = 1L;
+            long[] subBuf = new long[k];
+            for (int b = 0; b < bits; b = b + 1) {
+                ulong carry = 0;
+                for (int i = 0; i < k; i = i + 1) {
+                    ulong s = ((ulong)dst[i] << 1) | carry;
+                    dst[i] = (long)(s & 4294967295UL);
+                    carry = s >> 32;
+                }
+                ulong uborrow = 0UL;
+                for (int i = 0; i < k; i = i + 1) {
+                    ulong udiff = (ulong)(dst[i] & 4294967295L) - (ulong)(n[i] & 4294967295L) - uborrow;
+                    subBuf[i] = (long)(udiff & 4294967295UL);
+                    uborrow = (udiff >> 63) & 1UL;
+                }
+                ulong topDiff = carry - uborrow;
+                ulong underflow = (topDiff >> 63) & 1UL;
+                long keepOrig = 0L - (long)underflow;
+                long keepSub = ~keepOrig;
+                for (int i = 0; i < k; i = i + 1) {
+                    dst[i] = (subBuf[i] & keepSub) | (dst[i] & keepOrig);
+                }
             }
         }
     }

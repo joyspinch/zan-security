@@ -45,7 +45,9 @@ public class Sm3 {
     }
 
     private static int RotL32(int x, int n) {
-        return (int)(((uint)x << n) | ((uint)x >> (32 - n)));
+        unchecked {
+            return (int)(((uint)x << n) | ((uint)x >> (32 - n)));
+        }
     }
 
     private static int P0(int x) {
@@ -64,48 +66,50 @@ public class Sm3 {
     }
 
     private static void CompressWords(int[] w, int[] w1, ref int a0, ref int b0, ref int c0, ref int d0, ref int e0, ref int f0, ref int g0, ref int h0) {
-        for (int t = 16; t < 68; t = t + 1) {
-            int x = w[t - 16] ^ w[t - 9] ^ RotL32(w[t - 3], 15);
-            w[t] = P1(x) ^ RotL32(w[t - 13], 7) ^ w[t - 6];
-        }
-        for (int t = 0; t < 64; t = t + 1) {
-            w1[t] = w[t] ^ w[t + 4];
-        }
-
-        int A = a0; int B = b0; int C = c0; int D = d0;
-        int E = e0; int F = f0; int G = g0; int H = h0;
-        for (int j2 = 0; j2 < 64; j2 = j2 + 1) {
-            int tj = j2 < 16 ? 2043430169 : 2055708042;
-            int rotA12 = RotL32(A, 12);
-            int ss1 = RotL32(rotA12 + E + RotL32(tj, j2 & 31), 7);
-            int ss2 = ss1 ^ rotA12;
-
-            int ff;
-            int gg;
-            if (j2 < 16) {
-                ff = A ^ B ^ C;
-                gg = E ^ F ^ G;
-            } else {
-                ff = (A & B) | (A & C) | (B & C);
-                gg = (E & F) | ((~E) & G);
+        unchecked {
+            for (int t = 16; t < 68; t = t + 1) {
+                int x = w[t - 16] ^ w[t - 9] ^ RotL32(w[t - 3], 15);
+                w[t] = P1(x) ^ RotL32(w[t - 13], 7) ^ w[t - 6];
+            }
+            for (int t = 0; t < 64; t = t + 1) {
+                w1[t] = w[t] ^ w[t + 4];
             }
 
-            int tt1 = ff + D + ss2 + w1[j2];
-            int tt2 = gg + H + ss1 + w[j2];
+            int A = a0; int B = b0; int C = c0; int D = d0;
+            int E = e0; int F = f0; int G = g0; int H = h0;
+            for (int j2 = 0; j2 < 64; j2 = j2 + 1) {
+                int tj = j2 < 16 ? 2043430169 : 2055708042;
+                int rotA12 = RotL32(A, 12);
+                int ss1 = RotL32(rotA12 + E + RotL32(tj, j2 & 31), 7);
+                int ss2 = ss1 ^ rotA12;
 
-            D = C;
-            C = RotL32(B, 9);
-            B = A;
-            A = tt1;
+                int ff;
+                int gg;
+                if (j2 < 16) {
+                    ff = A ^ B ^ C;
+                    gg = E ^ F ^ G;
+                } else {
+                    ff = (A & B) | (A & C) | (B & C);
+                    gg = (E & F) | ((~E) & G);
+                }
 
-            H = G;
-            G = RotL32(F, 19);
-            F = E;
-            E = P0(tt2);
+                int tt1 = ff + D + ss2 + w1[j2];
+                int tt2 = gg + H + ss1 + w[j2];
+
+                D = C;
+                C = RotL32(B, 9);
+                B = A;
+                A = tt1;
+
+                H = G;
+                G = RotL32(F, 19);
+                F = E;
+                E = P0(tt2);
+            }
+
+            a0 = a0 ^ A; b0 = b0 ^ B; c0 = c0 ^ C; d0 = d0 ^ D;
+            e0 = e0 ^ E; f0 = f0 ^ F; g0 = g0 ^ G; h0 = h0 ^ H;
         }
-
-        a0 = a0 ^ A; b0 = b0 ^ B; c0 = c0 ^ C; d0 = d0 ^ D;
-        e0 = e0 ^ E; f0 = f0 ^ F; g0 = g0 ^ G; h0 = h0 ^ H;
     }
 
     private void CompressBlockBytes(byte[] src, int off) {

@@ -16,7 +16,9 @@ public partial class Sm4 {
     static object initLock = new object();
 
     private static int RotL32(int x, int n) {
-        return (int)(((uint)x << n) | ((uint)x >> (32 - n)));
+        unchecked {
+            return (int)(((uint)x << n) | ((uint)x >> (32 - n)));
+        }
     }
 
     internal static void InitTables() {

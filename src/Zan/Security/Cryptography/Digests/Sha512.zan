@@ -50,27 +50,29 @@ public class Sha512 {
     }
 
     private static void CompressBlock(long[] st, long[] w, long[] kArr) {
-        for (int t = 16; t < 80; t = t + 1) {
-            long w15 = w[t - 15];
-            long sv0 = BitOperations.RotateRight(w15, 1) ^ BitOperations.RotateRight(w15, 8) ^ (long)((ulong)w15 >> 7);
-            long w2 = w[t - 2];
-            long sv1 = BitOperations.RotateRight(w2, 19) ^ BitOperations.RotateRight(w2, 61) ^ (long)((ulong)w2 >> 6);
-            w[t] = w[t - 16] + sv0 + w[t - 7] + sv1;
+        unchecked {
+            for (int t = 16; t < 80; t = t + 1) {
+                long w15 = w[t - 15];
+                long sv0 = BitOperations.RotateRight(w15, 1) ^ BitOperations.RotateRight(w15, 8) ^ (long)((ulong)w15 >> 7);
+                long w2 = w[t - 2];
+                long sv1 = BitOperations.RotateRight(w2, 19) ^ BitOperations.RotateRight(w2, 61) ^ (long)((ulong)w2 >> 6);
+                w[t] = w[t - 16] + sv0 + w[t - 7] + sv1;
+            }
+            long a = st[0]; long b = st[1]; long c = st[2]; long d = st[3];
+            long e = st[4]; long f = st[5]; long g = st[6]; long hh = st[7];
+            for (int t = 0; t < 80; t = t + 1) {
+                long s1 = BitOperations.RotateRight(e, 14) ^ BitOperations.RotateRight(e, 18) ^ BitOperations.RotateRight(e, 41);
+                long ch = (e & f) ^ ((~e) & g);
+                long t1 = hh + s1 + ch + kArr[t] + w[t];
+                long s0 = BitOperations.RotateRight(a, 28) ^ BitOperations.RotateRight(a, 34) ^ BitOperations.RotateRight(a, 39);
+                long maj = (a & b) ^ (a & c) ^ (b & c);
+                long t2 = s0 + maj;
+                hh = g; g = f; f = e; e = d + t1;
+                d = c; c = b; b = a; a = t1 + t2;
+            }
+            st[0] = st[0] + a; st[1] = st[1] + b; st[2] = st[2] + c; st[3] = st[3] + d;
+            st[4] = st[4] + e; st[5] = st[5] + f; st[6] = st[6] + g; st[7] = st[7] + hh;
         }
-        long a = st[0]; long b = st[1]; long c = st[2]; long d = st[3];
-        long e = st[4]; long f = st[5]; long g = st[6]; long hh = st[7];
-        for (int t = 0; t < 80; t = t + 1) {
-            long s1 = BitOperations.RotateRight(e, 14) ^ BitOperations.RotateRight(e, 18) ^ BitOperations.RotateRight(e, 41);
-            long ch = (e & f) ^ ((~e) & g);
-            long t1 = hh + s1 + ch + kArr[t] + w[t];
-            long s0 = BitOperations.RotateRight(a, 28) ^ BitOperations.RotateRight(a, 34) ^ BitOperations.RotateRight(a, 39);
-            long maj = (a & b) ^ (a & c) ^ (b & c);
-            long t2 = s0 + maj;
-            hh = g; g = f; f = e; e = d + t1;
-            d = c; c = b; b = a; a = t1 + t2;
-        }
-        st[0] = st[0] + a; st[1] = st[1] + b; st[2] = st[2] + c; st[3] = st[3] + d;
-        st[4] = st[4] + e; st[5] = st[5] + f; st[6] = st[6] + g; st[7] = st[7] + hh;
     }
 
     private static void LoadBlockBytes(byte[] src, int baseOff, long[] w) {

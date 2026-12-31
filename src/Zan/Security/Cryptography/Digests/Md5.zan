@@ -61,39 +61,41 @@ public class Md5 {
         int[] M = new int[16];
         int blocks = len / 64;
 
-        for (int bl = 0; bl < blocks; bl = bl + 1) {
-            int off = bl * 64;
-            for (int t = 0; t < 16; t = t + 1) {
-                int j = off + t * 4;
-                M[t] = (msg[j] & 255) | ((msg[j + 1] & 255) << 8) | ((msg[j + 2] & 255) << 16) | ((msg[j + 3] & 255) << 24);
-            }
+        unchecked {
+            for (int bl = 0; bl < blocks; bl = bl + 1) {
+                int off = bl * 64;
+                for (int t = 0; t < 16; t = t + 1) {
+                    int j = off + t * 4;
+                    M[t] = (msg[j] & 255) | ((msg[j + 1] & 255) << 8) | ((msg[j + 2] & 255) << 16) | ((msg[j + 3] & 255) << 24);
+                }
 
-            int A = a0; int B = b0; int C = c0; int D = d0;
-            for (int t = 0; t < 16; t = t + 1) {
-                int F = ((B & C) | ((~B) & D)) + A + kArr[t] + M[t];
-                A = D; D = C; C = B;
-                B = B + BitOperations.RotateLeft(F, sArr[t]);
-            }
-            for (int t = 16; t < 32; t = t + 1) {
-                int F = ((D & B) | ((~D) & C)) + A + kArr[t] + M[(5 * t + 1) & 15];
-                A = D; D = C; C = B;
-                B = B + BitOperations.RotateLeft(F, sArr[t]);
-            }
-            for (int t = 32; t < 48; t = t + 1) {
-                int F = (B ^ C ^ D) + A + kArr[t] + M[(3 * t + 5) & 15];
-                A = D; D = C; C = B;
-                B = B + BitOperations.RotateLeft(F, sArr[t]);
-            }
-            for (int t = 48; t < 64; t = t + 1) {
-                int F = (C ^ (B | (~D))) + A + kArr[t] + M[(7 * t) & 15];
-                A = D; D = C; C = B;
-                B = B + BitOperations.RotateLeft(F, sArr[t]);
-            }
+                int A = a0; int B = b0; int C = c0; int D = d0;
+                for (int t = 0; t < 16; t = t + 1) {
+                    int F = ((B & C) | ((~B) & D)) + A + kArr[t] + M[t];
+                    A = D; D = C; C = B;
+                    B = B + BitOperations.RotateLeft(F, sArr[t]);
+                }
+                for (int t = 16; t < 32; t = t + 1) {
+                    int F = ((D & B) | ((~D) & C)) + A + kArr[t] + M[(5 * t + 1) & 15];
+                    A = D; D = C; C = B;
+                    B = B + BitOperations.RotateLeft(F, sArr[t]);
+                }
+                for (int t = 32; t < 48; t = t + 1) {
+                    int F = (B ^ C ^ D) + A + kArr[t] + M[(3 * t + 5) & 15];
+                    A = D; D = C; C = B;
+                    B = B + BitOperations.RotateLeft(F, sArr[t]);
+                }
+                for (int t = 48; t < 64; t = t + 1) {
+                    int F = (C ^ (B | (~D))) + A + kArr[t] + M[(7 * t) & 15];
+                    A = D; D = C; C = B;
+                    B = B + BitOperations.RotateLeft(F, sArr[t]);
+                }
 
-            a0 = a0 + A;
-            b0 = b0 + B;
-            c0 = c0 + C;
-            d0 = d0 + D;
+                a0 = a0 + A;
+                b0 = b0 + B;
+                c0 = c0 + C;
+                d0 = d0 + D;
+            }
         }
 
         // 填充尾块 (Padding)
@@ -119,39 +121,41 @@ public class Md5 {
         tail[bi + 6] = (byte)((bits >> 48) & 255);
         tail[bi + 7] = (byte)((bits >> 56) & 255);
 
-        for (int tb = 0; tb < tailPadBlocks; tb = tb + 1) {
-            int toff = tb * 64;
-            for (int t = 0; t < 16; t = t + 1) {
-                int j = toff + t * 4;
-                M[t] = (tail[j] & 255) | ((tail[j + 1] & 255) << 8) | ((tail[j + 2] & 255) << 16) | ((tail[j + 3] & 255) << 24);
-            }
+        unchecked {
+            for (int tb = 0; tb < tailPadBlocks; tb = tb + 1) {
+                int toff = tb * 64;
+                for (int t = 0; t < 16; t = t + 1) {
+                    int j = toff + t * 4;
+                    M[t] = (tail[j] & 255) | ((tail[j + 1] & 255) << 8) | ((tail[j + 2] & 255) << 16) | ((tail[j + 3] & 255) << 24);
+                }
 
-            int A = a0; int B = b0; int C = c0; int D = d0;
-            for (int t = 0; t < 16; t = t + 1) {
-                int F = ((B & C) | ((~B) & D)) + A + kArr[t] + M[t];
-                A = D; D = C; C = B;
-                B = B + BitOperations.RotateLeft(F, sArr[t]);
-            }
-            for (int t = 16; t < 32; t = t + 1) {
-                int F = ((D & B) | ((~D) & C)) + A + kArr[t] + M[(5 * t + 1) & 15];
-                A = D; D = C; C = B;
-                B = B + BitOperations.RotateLeft(F, sArr[t]);
-            }
-            for (int t = 32; t < 48; t = t + 1) {
-                int F = (B ^ C ^ D) + A + kArr[t] + M[(3 * t + 5) & 15];
-                A = D; D = C; C = B;
-                B = B + BitOperations.RotateLeft(F, sArr[t]);
-            }
-            for (int t = 48; t < 64; t = t + 1) {
-                int F = (C ^ (B | (~D))) + A + kArr[t] + M[(7 * t) & 15];
-                A = D; D = C; C = B;
-                B = B + BitOperations.RotateLeft(F, sArr[t]);
-            }
+                int A = a0; int B = b0; int C = c0; int D = d0;
+                for (int t = 0; t < 16; t = t + 1) {
+                    int F = ((B & C) | ((~B) & D)) + A + kArr[t] + M[t];
+                    A = D; D = C; C = B;
+                    B = B + BitOperations.RotateLeft(F, sArr[t]);
+                }
+                for (int t = 16; t < 32; t = t + 1) {
+                    int F = ((D & B) | ((~D) & C)) + A + kArr[t] + M[(5 * t + 1) & 15];
+                    A = D; D = C; C = B;
+                    B = B + BitOperations.RotateLeft(F, sArr[t]);
+                }
+                for (int t = 32; t < 48; t = t + 1) {
+                    int F = (B ^ C ^ D) + A + kArr[t] + M[(3 * t + 5) & 15];
+                    A = D; D = C; C = B;
+                    B = B + BitOperations.RotateLeft(F, sArr[t]);
+                }
+                for (int t = 48; t < 64; t = t + 1) {
+                    int F = (C ^ (B | (~D))) + A + kArr[t] + M[(7 * t) & 15];
+                    A = D; D = C; C = B;
+                    B = B + BitOperations.RotateLeft(F, sArr[t]);
+                }
 
-            a0 = a0 + A;
-            b0 = b0 + B;
-            c0 = c0 + C;
-            d0 = d0 + D;
+                a0 = a0 + A;
+                b0 = b0 + B;
+                c0 = c0 + C;
+                d0 = d0 + D;
+            }
         }
 
         byte[] o = new byte[16];

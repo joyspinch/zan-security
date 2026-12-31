@@ -152,25 +152,27 @@ public class Sha1 {
 
     // 单个 64 字节块的压缩函数，原地更新 h[0..4]，复用外部传入的 w[80]。
     private static void Block(int[] h, byte[] m, int off, int[] w) {
-        for (int t = 0; t < 16; t = t + 1) {
-            int j = off + t*4;
-            w[t] = ((m[j]&255)<<24)|((m[j+1]&255)<<16)|((m[j+2]&255)<<8)|(m[j+3]&255);
+        unchecked {
+            for (int t = 0; t < 16; t = t + 1) {
+                int j = off + t*4;
+                w[t] = ((m[j]&255)<<24)|((m[j+1]&255)<<16)|((m[j+2]&255)<<8)|(m[j+3]&255);
+            }
+            for (int t = 16; t < 80; t = t + 1) {
+                w[t] = Bits.Rotl32(w[t-3]^w[t-8]^w[t-14]^w[t-16], 1);
+            }
+            int a=h[0]; int bb=h[1]; int c=h[2]; int d=h[3]; int e=h[4];
+            for (int t = 0; t < 80; t = t + 1) {
+                int f; int kk;
+                if (t < 20) { f = (bb & c) | (((bb ^ 4294967295)&4294967295) & d); kk = 0x5A827999; }
+                else if (t < 40) { f = bb ^ c ^ d; kk = 1859775393; }
+                else if (t < 60) { f = (bb & c) | (bb & d) | (c & d); kk = 0x8F1BBCDC; }
+                else { f = bb ^ c ^ d; kk = 0xCA62C1D6; }
+                int tmp = (Bits.Rotl32(a,5) + f + e + kk + w[t]) & 4294967295;
+                e = d; d = c; c = Bits.Rotl32(bb,30); bb = a; a = tmp;
+            }
+            h[0]=(h[0]+a)&4294967295; h[1]=(h[1]+bb)&4294967295; h[2]=(h[2]+c)&4294967295;
+            h[3]=(h[3]+d)&4294967295; h[4]=(h[4]+e)&4294967295;
         }
-        for (int t = 16; t < 80; t = t + 1) {
-            w[t] = Bits.Rotl32(w[t-3]^w[t-8]^w[t-14]^w[t-16], 1);
-        }
-        int a=h[0]; int bb=h[1]; int c=h[2]; int d=h[3]; int e=h[4];
-        for (int t = 0; t < 80; t = t + 1) {
-            int f; int kk;
-            if (t < 20) { f = (bb & c) | (((bb ^ 4294967295)&4294967295) & d); kk = 0x5A827999; }
-            else if (t < 40) { f = bb ^ c ^ d; kk = 1859775393; }
-            else if (t < 60) { f = (bb & c) | (bb & d) | (c & d); kk = 0x8F1BBCDC; }
-            else { f = bb ^ c ^ d; kk = 0xCA62C1D6; }
-            int tmp = (Bits.Rotl32(a,5) + f + e + kk + w[t]) & 4294967295;
-            e = d; d = c; c = Bits.Rotl32(bb,30); bb = a; a = tmp;
-        }
-        h[0]=(h[0]+a)&4294967295; h[1]=(h[1]+bb)&4294967295; h[2]=(h[2]+c)&4294967295;
-        h[3]=(h[3]+d)&4294967295; h[4]=(h[4]+e)&4294967295;
     }
 
     // 32 位整数按大端写入 b 的 o 处。
