@@ -1374,14 +1374,14 @@ public class X509Certificate {
             int c = pem[i] & 255;
             if (c == 10 || c == 13 || c == 32) {
                 if (i > start) {
-                    clean.Append(pem.Substring(start, i - start));
+                    clean.Append(new StringView((nint)pem + (nint)start, i - start));
                 }
                 start = i + 1;
             }
             i = i + 1;
         }
         if (start < end) {
-            clean.Append(pem.Substring(start, end - start));
+            clean.Append(new StringView((nint)pem + (nint)start, end - start));
         }
         List<int> outLen = new List<int>(); outLen.Add(0);
         byte[]? der = Base64.Decode(clean.ToString(), outLen);
