@@ -59,15 +59,15 @@ public class Rsa {
         int hl = hLen(algo);
         byte[] mask = new byte[maskLen];
         byte[] buf = new byte[seedLen + 4];
-        for (int i = 0; i < seedLen; i = i + 1) { buf[i] = seed[i] & 255; }
+        for (int i = 0; i < seedLen; i = i + 1) { buf[i] = (byte)(seed[i] & 255); }
         int counter = 0; int outPos = 0;
         while (outPos < maskLen) {
-            buf[seedLen]   = (counter >> 24) & 255;
-            buf[seedLen+1] = (counter >> 16) & 255;
-            buf[seedLen+2] = (counter >> 8) & 255;
-            buf[seedLen+3] = counter & 255;
+            buf[seedLen]   = (byte)((counter >> 24) & 255);
+            buf[seedLen+1] = (byte)((counter >> 16) & 255);
+            buf[seedLen+2] = (byte)((counter >> 8) & 255);
+            buf[seedLen+3] = (byte)(counter & 255);
             byte[] h = hashOf(algo, buf, seedLen + 4);
-            for (int j = 0; j < hl && outPos < maskLen; j = j + 1) { mask[outPos] = h[j] & 255; outPos = outPos + 1; }
+            for (int j = 0; j < hl && outPos < maskLen; j = j + 1) { mask[outPos] = (byte)(h[j] & 255); outPos = outPos + 1; }
             counter = counter + 1;
         }
         return mask;
@@ -145,24 +145,24 @@ public class Rsa {
         int dbLen = k - hl - 1;
         byte[] db = new byte[dbLen];
         int i = 0;
-        for (; i < hl; i = i + 1) { db[i] = lHash[i] & 255; }
+        for (; i < hl; i = i + 1) { db[i] = (byte)(lHash[i] & 255); }
         // PS 零字节已由 new byte[] 保证，放入 0x01 分隔符
         int psEnd = dbLen - mLen - 1;
         db[psEnd] = 1;
         i = 0;
-        while (i < mLen) { db[psEnd + 1 + i] = msg[i] & 255; i = i + 1; }
+        while (i < mLen) { db[psEnd + 1 + i] = (byte)(msg[i] & 255); i = i + 1; }
 
         byte[] dbMask = mgf1(seed, hl, dbLen, algo);
         byte[] maskedDb = new byte[dbLen];
-        i = 0; while (i < dbLen) { maskedDb[i] = (db[i] & 255) ^ (dbMask[i] & 255); i = i + 1; }
+        i = 0; while (i < dbLen) { maskedDb[i] = (byte)((db[i] & 255) ^ (dbMask[i] & 255)); i = i + 1; }
         byte[] seedMask = mgf1(maskedDb, dbLen, hl, algo);
         byte[] maskedSeed = new byte[hl];
-        i = 0; while (i < hl) { maskedSeed[i] = (seed[i] & 255) ^ (seedMask[i] & 255); i = i + 1; }
+        i = 0; while (i < hl) { maskedSeed[i] = (byte)((seed[i] & 255) ^ (seedMask[i] & 255)); i = i + 1; }
 
         byte[] em = new byte[k];
         em[0] = 0;
-        i = 0; while (i < hl) { em[1 + i] = maskedSeed[i] & 255; i = i + 1; }
-        i = 0; while (i < dbLen) { em[1 + hl + i] = maskedDb[i] & 255; i = i + 1; }
+        i = 0; while (i < hl) { em[1 + i] = (byte)(maskedSeed[i] & 255); i = i + 1; }
+        i = 0; while (i < dbLen) { em[1 + hl + i] = (byte)(maskedDb[i] & 255); i = i + 1; }
 
         return ModExp(em, k, n, k, e, eLen);
     }
@@ -179,16 +179,16 @@ public class Rsa {
         if (em == null) { outLen[0] = -1; return null; }
         int dbLen = k - hl - 1;
         byte[] maskedSeed = new byte[hl];
-        int i = 0; for (; i < hl; i = i + 1) { maskedSeed[i] = em[1 + i] & 255; }
+        int i = 0; for (; i < hl; i = i + 1) { maskedSeed[i] = (byte)(em[1 + i] & 255); }
         byte[] maskedDb = new byte[dbLen];
-        i = 0; while (i < dbLen) { maskedDb[i] = em[1 + hl + i] & 255; i = i + 1; }
+        i = 0; while (i < dbLen) { maskedDb[i] = (byte)(em[1 + hl + i] & 255); i = i + 1; }
 
         byte[] seedMask = mgf1(maskedDb, dbLen, hl, algo);
         byte[] seed = new byte[hl];
-        i = 0; while (i < hl) { seed[i] = (maskedSeed[i] & 255) ^ (seedMask[i] & 255); i = i + 1; }
+        i = 0; while (i < hl) { seed[i] = (byte)((maskedSeed[i] & 255) ^ (seedMask[i] & 255)); i = i + 1; }
         byte[] dbMask = mgf1(seed, hl, dbLen, algo);
         byte[] db = new byte[dbLen];
-        i = 0; while (i < dbLen) { db[i] = (maskedDb[i] & 255) ^ (dbMask[i] & 255); i = i + 1; }
+        i = 0; while (i < dbLen) { db[i] = (byte)((maskedDb[i] & 255) ^ (dbMask[i] & 255)); i = i + 1; }
 
         // 完整校验编码结构（RFC 8017 §7.1.2 步骤 3.g）：Y==0、lHash 相等、
         // PS 全零后紧跟 0x01。Y 与 lHash 用常数时间累积差；PS 与分隔符
@@ -223,7 +223,7 @@ public class Rsa {
         p = pos + 1;
         int mlen = dbLen - p;
         byte[] outb = new byte[dbLen];
-        for (int j = 0; j < mlen; j = j + 1) { outb[j] = db[p + j] & 255; }
+        for (int j = 0; j < mlen; j = j + 1) { outb[j] = (byte)(db[p + j] & 255); }
         outLen[0] = mlen;
         return outb;
     }
@@ -243,10 +243,10 @@ public class Rsa {
         int i = 0;
         for (; i < psLen; i = i + 1) {
             int b = rnd[i] & 255; if (b == 0) { b = 1; }
-            em[2 + i] = b;
+            em[2 + i] = (byte)b;
         }
         em[2 + psLen] = 0;
-        i = 0; while (i < mLen) { em[3 + psLen + i] = msg[i] & 255; i = i + 1; }
+        i = 0; while (i < mLen) { em[3 + psLen + i] = (byte)(msg[i] & 255); i = i + 1; }
         return ModExp(em, k, n, k, e, eLen);
     }
 
@@ -285,7 +285,7 @@ public class Rsa {
         if (diff == 0) {
             p = pos + 1;
             mlen = k - p;
-            for (int j = 0; j < mlen; j = j + 1) { outb[j] = em[p + j] & 255; }
+            for (int j = 0; j < mlen; j = j + 1) { outb[j] = (byte)(em[p + j] & 255); }
         }
         outLen[0] = mlen;
         return outb;
@@ -338,8 +338,8 @@ public class Rsa {
         int i = 0;
         for (; i < psLen; i = i + 1) { em[2 + i] = 255; }
         em[2 + psLen] = 0;
-        i = 0; while (i < di.Length) { em[3 + psLen + i] = di[i] & 255; i = i + 1; }
-        i = 0; while (i < h.Length) { em[3 + psLen + di.Length + i] = h[i] & 255; i = i + 1; }
+        i = 0; while (i < di.Length) { em[3 + psLen + i] = (byte)(di[i] & 255); i = i + 1; }
+        i = 0; while (i < h.Length) { em[3 + psLen + di.Length + i] = (byte)(h[i] & 255); i = i + 1; }
         return em;
     }
 

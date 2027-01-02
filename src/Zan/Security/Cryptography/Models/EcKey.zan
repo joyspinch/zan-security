@@ -20,7 +20,7 @@ public class EcKey {
         byte[]? dBuf = this.d;
         if (dBuf == null) { return null; }
         byte[] out1 = new byte[32];
-        for (int i = 0; i < 32; i = i + 1) { out1[i] = dBuf[i] & 255; }
+        for (int i = 0; i < 32; i = i + 1) { out1[i] = (byte)(dBuf[i] & 255); }
         return out1;
     }
 
@@ -87,7 +87,7 @@ public class EcKey {
         if (keyLen < 1 || keyLen > 32 || c[0] + keyLen > seqEnd) { return null; }
         EcKey key = new EcKey();
         byte[] keyD = new byte[32];
-        for (int i = 0; i < keyLen; i = i + 1) { keyD[32 - keyLen + i] = der[c[0] + i] & 255; }
+        for (int i = 0; i < keyLen; i = i + 1) { keyD[32 - keyLen + i] = (byte)(der[c[0] + i] & 255); }
         key.d = keyD;
         c[0] = c[0] + keyLen;
         // 校验标量严格位于 [1, n - 1]

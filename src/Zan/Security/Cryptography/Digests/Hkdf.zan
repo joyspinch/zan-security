@@ -23,13 +23,13 @@ public class Hkdf {
         int counter = 1;
         while (pos < outLen) {
             byte[] msg = new byte[tLen + infoLen + 1];
-            for (int i = 0; i < tLen; i = i + 1) { msg[i] = t[i] & 255; }
-            for (int i = 0; i < infoLen; i = i + 1) { msg[tLen + i] = info[i] & 255; }
-            msg[tLen + infoLen] = counter & 255;
+            for (int i = 0; i < tLen; i = i + 1) { msg[i] = (byte)(t[i] & 255); }
+            for (int i = 0; i < infoLen; i = i + 1) { msg[tLen + i] = (byte)(info[i] & 255); }
+            msg[tLen + infoLen] = (byte)(counter & 255);
             t = Hmac.Compute(0, prk, prkLen, msg, tLen + infoLen + 1);
             if (t == null || t.Length < 32) { return new byte[0]; }
             tLen = 32;
-            for (int j = 0; j < 32 && pos < outLen; j = j + 1) { outb[pos] = t[j] & 255; pos = pos + 1; }
+            for (int j = 0; j < 32 && pos < outLen; j = j + 1) { outb[pos] = (byte)(t[j] & 255); pos = pos + 1; }
             counter = counter + 1;
         }
         return outb;
