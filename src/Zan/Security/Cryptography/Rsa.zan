@@ -368,7 +368,7 @@ public class Rsa {
                                      string qinv, int qinvLen) {
         byte[]? em = emsaPkcs1Sha256(msg, mLen, k);
         if (em == null) { return null; }
-        if (pLen > 0 && qLen > 0 && dpLen > 0 && dqLen > 0 && qinvLen > 0) {
+        if (k > 0 && k <= 1024 && pLen > 0 && qLen > 0 && dpLen > 0 && dqLen > 0 && qinvLen > 0) {
             byte[] outb = new byte[k];
             long r = Buffer.RsaCrtModPowHardware(em, k,
                                                  p, pLen,

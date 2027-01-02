@@ -197,6 +197,7 @@ public class AesGcm {
     // AES-GCM 加密（96 位 IV）。返回与明文等长的密文，16 字节 tag 写入 tagOut；参数非法返回 null。
     public static byte[]? Encrypt(string key, int keyLen, string iv, string aad, int aadLen, string pt, int ptLen, string tagOut) {
         if (invalidParams(keyLen, key, iv, aadLen, aad, ptLen, pt, tagOut)) { return null; }
+        if (ptLen < 0 || ptLen > 67108864) { return null; }
 
         byte[] ct = new byte[ptLen];
         byte[] hwTag = new byte[16];
@@ -225,6 +226,7 @@ public class AesGcm {
     public static byte[]? Decrypt(string key, int keyLen, string iv, string aad, int aadLen, string ct, int ctLen, string tag, List<int> ok) {
         if (ok == null || ok.Count == 0) { return null; }
         if (invalidParams(keyLen, key, iv, aadLen, aad, ctLen, ct, tag)) { ok[0] = 0; return null; }
+        if (ctLen < 0 || ctLen > 67108864) { ok[0] = 0; return null; }
 
         byte[] pt = new byte[ctLen];
         long hwRes = Buffer.AesGcmDecryptHardware(key, keyLen, iv, aad, aadLen, ct, ctLen, tag, pt);
